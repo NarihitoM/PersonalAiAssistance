@@ -1,55 +1,190 @@
-import { firecrawl } from "../config/firecrawl.js";
+const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+function decodeHtmlEntities(str) {
+    return str
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+}
+
+function stripTags(html) {
+    return decodeHtmlEntities(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+}
+
+function htmlToMarkdown(html, onlyMainContent = true) {
+    let content = html;
+    if (onlyMainContent) {
+        const mainMatch = content.match(/<main[^>]*>([\s\S]*?)<\/main>/i)
+            || content.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
+        if (mainMatch) content = mainMatch[1];
+        content = content
+            .replace(/<(nav|footer|header|aside)[^>]*>[\s\S]*?<\/\1>/gi, "");
+    }
+
+    content = content
+        .replace(/<(script|style|noscript|svg)[^>]*>[\s\S]*?<\/\1>/gi, "")
+        .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, text) => `\n${"#".repeat(Number(lvl))} ${stripTags(text)}\n`)
+        .replace(/<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, text) => {
+            const label = stripTags(text);
+            return label ? `[${label}](${href})` : "";
+        })
+        .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, text) => `\n- ${stripTags(text)}`)
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|div|section|tr|blockquote)>/gi, "\n\n")
+        .replace(/<[^>]+>/g, "");
+
+    return decodeHtmlEntities(content)
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+function extractTitle(html) {
+    const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    return match ? stripTags(match[1]) : "";
+}
+
+function extractLinks(html, baseUrl) {
+    const links = [];
+    const seen = new Set();
+    const regex = /<a[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let match;
+    while ((match = regex.exec(html)) !== null) {
+        try {
+            const resolved = new URL(match[1], baseUrl).href;
+            if (!resolved.startsWith("http") || seen.has(resolved)) continue;
+            seen.add(resolved);
+            links.push({ url: resolved, title: stripTags(match[2]), description: "" });
+        } catch {}
+    }
+    return links;
+}
 
 export async function webSearch(query) {
-    const result = await firecrawl.search(query, { limit: 5 });
-    return (result.web || []).map(r => ({ title: r.title, url: r.url, description: r.description }));
+    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+        headers: { "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(15000)
+    });
+    const html = await res.text();
+    const results = [];
+    const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/gi;
+    let match;
+    while ((match = blockRegex.exec(html)) !== null && results.length < 5) {
+        let url = decodeHtmlEntities(match[1]);
+        if (url.includes("uddg=")) {
+            try {
+                const parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
+                url = parsed.searchParams.get("uddg") || url;
+            } catch {}
+        }
+        results.push({
+            title: stripTags(match[2]),
+            url,
+            description: match[3] ? stripTags(match[3]) : ""
+        });
+    }
+    return results;
 }
 
 export async function webScrape(url, { onlyMainContent = true, formats = ["markdown"] } = {}) {
-    const doc = await firecrawl.scrape(url, {
-        formats,
-        onlyMainContent,
-        timeout: 30000
+    const res = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(30000)
     });
-    const raw = doc.markdown || doc.html || doc.rawHtml || "";
+    if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+    const html = await res.text();
+    const title = extractTitle(html);
+    const raw = formats.includes("markdown") ? htmlToMarkdown(html, onlyMainContent) : html;
     const truncated = raw.length > 15000 ? raw.slice(0, 15000) + "\n\n[truncated - content too long]" : raw;
     return {
-        url: doc.metadata?.sourceURL || doc.metadata?.url || url,
+        url: res.url || url,
         content: truncated,
-        metadata: doc.metadata,
+        metadata: { title, sourceURL: res.url || url },
         truncated: raw.length > 15000
     };
 }
 
 export async function webCrawl(url, { limit = 10, maxDiscoveryDepth = 2 } = {}) {
-    const result = await firecrawl.crawl(url, {
-        limit,
-        maxDiscoveryDepth,
-        scrapeOptions: { formats: ["markdown"], onlyMainContent: true, timeout: 30000 }
-    });
-    return (result.data || []).slice(0, limit).map(d => {
-        const raw = d.markdown || d.html || "";
-        const truncated = raw.length > 8000 ? raw.slice(0, 8000) + "\n\n[truncated]" : raw;
-        return { url: d.metadata?.sourceURL || d.metadata?.url, title: d.metadata?.title, content: truncated, truncated: raw.length > 8000 };
-    });
+    const origin = new URL(url).origin;
+    const visited = new Set();
+    const queue = [{ url, depth: 0 }];
+    const pages = [];
+
+    while (queue.length > 0 && pages.length < limit) {
+        const { url: currentUrl, depth } = queue.shift();
+        if (visited.has(currentUrl)) continue;
+        visited.add(currentUrl);
+
+        try {
+            const res = await fetch(currentUrl, {
+                headers: { "User-Agent": USER_AGENT },
+                signal: AbortSignal.timeout(15000)
+            });
+            if (!res.ok) continue;
+            const html = await res.text();
+            const title = extractTitle(html);
+            const raw = htmlToMarkdown(html, true);
+            const truncated = raw.length > 8000 ? raw.slice(0, 8000) + "\n\n[truncated]" : raw;
+            pages.push({ url: res.url || currentUrl, title, content: truncated, truncated: raw.length > 8000 });
+
+            if (depth < maxDiscoveryDepth) {
+                for (const link of extractLinks(html, currentUrl)) {
+                    if (link.url.startsWith(origin) && !visited.has(link.url)) {
+                        queue.push({ url: link.url, depth: depth + 1 });
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    return pages;
 }
 
 export async function webMap(url, { limit = 20 } = {}) {
-    const result = await firecrawl.map(url, { limit });
-    return (result.links || []).map(l => ({ url: l.url, title: l.title, description: l.description }));
+    const res = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+    const html = await res.text();
+    return extractLinks(html, res.url || url).slice(0, limit);
 }
 
 export async function youtubeSearch(query, { limit = 5 } = {}) {
-    let result = await firecrawl.search(query, { limit, includeDomains: ["youtube.com"] });
-    let web = result.web || [];
-    if (web.length === 0) {
-        result = await firecrawl.search(`${query} site:youtube.com`, { limit });
-        web = result.web || [];
-    }
-    const filtered = web.filter(r => r.url?.includes("youtube.com") || r.url?.includes("youtu.be"));
-    const final = filtered.length > 0 ? filtered : web;
-    if (final.length === 0) return [{ title: "No results", url: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, description: `No direct results, try searching YouTube directly for "${query}"` }];
-    return final.slice(0, limit).map(r => ({ title: r.title || r.url, url: r.url, description: r.description || "" }));
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    try {
+        const html = await fetch(searchUrl, {
+            headers: { "User-Agent": USER_AGENT },
+            signal: AbortSignal.timeout(15000)
+        }).then(r => r.text());
+
+        const dataMatch = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+        if (dataMatch) {
+            const data = JSON.parse(dataMatch[1]);
+            const contents = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+            const videos = [];
+            for (const section of contents) {
+                for (const item of section?.itemSectionRenderer?.contents || []) {
+                    const v = item?.videoRenderer;
+                    if (!v?.videoId) continue;
+                    videos.push({
+                        title: v.title?.runs?.[0]?.text || v.videoId,
+                        url: `https://www.youtube.com/watch?v=${v.videoId}`,
+                        description: v.detailedMetadataSnippets?.[0]?.snippetText?.runs?.map(r => r.text).join("") || v.ownerText?.runs?.[0]?.text || ""
+                    });
+                    if (videos.length >= limit) return videos;
+                }
+            }
+        }
+    } catch {}
+
+    const fallback = await webSearch(`${query} site:youtube.com`);
+    if (fallback.length > 0) return fallback.slice(0, limit);
+    return [{ title: "No results", url: searchUrl, description: `No direct results, try searching YouTube directly for "${query}"` }];
 }
 
 export async function youtubeTranscript(urlOrId) {
@@ -59,16 +194,7 @@ export async function youtubeTranscript(urlOrId) {
     })();
     const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
-    try {
-        const doc = await firecrawl.scrape(watchUrl, { formats: ["markdown"], onlyMainContent: true, timeout: 30000, waitFor: 3000 });
-        const raw = doc.markdown || doc.html || "";
-        if (raw && raw.length > 200) {
-            const truncated = raw.length > 15000 ? raw.slice(0, 15000) + "\n\n[truncated]" : raw;
-            return { videoId, url: watchUrl, transcript: truncated, metadata: doc.metadata, source: "firecrawl" };
-        }
-    } catch {}
-
-    const html = await fetch(watchUrl, { headers: { "User-Agent": "Mozilla/5.0" } }).then(r => r.text());
+    const html = await fetch(watchUrl, { headers: { "User-Agent": USER_AGENT } }).then(r => r.text());
     const captionMatch = html.match(/"captionTracks":\s*(\[.*?\])/s);
     if (captionMatch) {
         try {
