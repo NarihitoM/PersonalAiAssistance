@@ -101,7 +101,6 @@ export const tools = [
                 type: "object",
                 properties: {
                     url: { type: "string", description: "The URL to scrape and extract content from" },
-                    onlyMainContent: { type: "boolean", description: "Extract only main content, default true" },
                     formats: { type: "array", items: { type: "string", enum: ["markdown", "html", "rawHtml", "links", "summary"] }, description: "Content formats to return, default markdown" }
                 },
                 required: ["url"]
