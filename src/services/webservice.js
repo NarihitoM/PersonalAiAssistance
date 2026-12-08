@@ -21,8 +21,7 @@ function htmlToMarkdown(html, onlyMainContent = true) {
         const mainMatch = content.match(/<main[^>]*>([\s\S]*?)<\/main>/i)
             || content.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
         if (mainMatch) content = mainMatch[1];
-        content = content
-            .replace(/<(nav|footer|header|aside)[^>]*>[\s\S]*?<\/\1>/gi, "");
+        content = content.replace(/<(nav|footer|header|aside)[^>]*>[\s\S]*?<\/\1>/gi, "");
     }
 
     content = content
@@ -65,28 +64,48 @@ function extractLinks(html, baseUrl) {
 }
 
 export async function webSearch(query) {
-    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
-        headers: { "User-Agent": USER_AGENT },
-        signal: AbortSignal.timeout(15000)
-    });
-    const html = await res.text();
     const results = [];
-    const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/gi;
-    let match;
-    while ((match = blockRegex.exec(html)) !== null && results.length < 5) {
-        let url = decodeHtmlEntities(match[1]);
-        if (url.includes("uddg=")) {
-            try {
-                const parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
-                url = parsed.searchParams.get("uddg") || url;
-            } catch {}
-        }
-        results.push({
-            title: stripTags(match[2]),
-            url,
-            description: match[3] ? stripTags(match[3]) : ""
+    try {
+        const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+            headers: { "User-Agent": USER_AGENT },
+            signal: AbortSignal.timeout(15000)
         });
-    }
+        const html = await res.text();
+        const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/gi;
+        let match;
+        while ((match = blockRegex.exec(html)) !== null && results.length < 5) {
+            let url = decodeHtmlEntities(match[1]);
+            if (url.includes("uddg=")) {
+                try {
+                    const parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
+                    url = parsed.searchParams.get("uddg") || url;
+                } catch {}
+            }
+            results.push({
+                title: stripTags(match[2]),
+                url,
+                description: match[3] ? stripTags(match[3]) : ""
+            });
+        }
+    } catch {}
+
+    if (results.length > 0) return results;
+
+    try {
+        const wikiRes = await fetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=5&format=json`, {
+            headers: { "User-Agent": USER_AGENT },
+            signal: AbortSignal.timeout(10000)
+        });
+        const [, titles = [], descriptions = [], urls = []] = await wikiRes.json();
+        for (let i = 0; i < titles.length && results.length < 5; i++) {
+            results.push({
+                title: titles[i],
+                url: urls[i],
+                description: descriptions[i] || ""
+            });
+        }
+    } catch {}
+
     return results;
 }
 

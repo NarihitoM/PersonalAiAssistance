@@ -1,5 +1,5 @@
 import { groq, modelaudio, transcriptmodel, chatCompletion } from "./aiservice.js";
-import { webSearch, webScrape, webCrawl, webMap, youtubeSearch, youtubeTranscript } from "./firecrawlservice.js";
+import { webSearch, webScrape, webCrawl, webMap, youtubeSearch, youtubeTranscript } from "./webservice.js";
 import { generateImage, editImage } from "./imageservice.js";
 import { analyzeImage, assertPublicHttpsUrl } from "./geminiservice.js";
 import { systempromptforimage } from "../prompts/systemprompt.js";
