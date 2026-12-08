@@ -66,25 +66,25 @@ function extractLinks(html, baseUrl) {
 export async function webSearch(query) {
     const results = [];
     try {
-        const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
-            headers: { "User-Agent": USER_AGENT },
+        const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, {
+            headers: {
+                "User-Agent": USER_AGENT,
+                "Accept-Language": "en-US,en;q=0.9"
+            },
             signal: AbortSignal.timeout(15000)
         });
         const html = await res.text();
-        const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/gi;
+        const algoRegex = /<li[^>]*class="[^"]*b_algo[^"]*"[^>]*>([\s\S]*?)<\/li>/gi;
         let match;
-        while ((match = blockRegex.exec(html)) !== null && results.length < 5) {
-            let url = decodeHtmlEntities(match[1]);
-            if (url.includes("uddg=")) {
-                try {
-                    const parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
-                    url = parsed.searchParams.get("uddg") || url;
-                } catch {}
-            }
+        while ((match = algoRegex.exec(html)) !== null && results.length < 5) {
+            const block = match[1];
+            const linkMatch = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+            if (!linkMatch) continue;
+            const snippetMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i) || block.match(/<div[^>]*class="[^"]*b_caption[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
             results.push({
-                title: stripTags(match[2]),
-                url,
-                description: match[3] ? stripTags(match[3]) : ""
+                title: stripTags(linkMatch[2]),
+                url: decodeHtmlEntities(linkMatch[1]),
+                description: snippetMatch ? stripTags(snippetMatch[1]) : ""
             });
         }
     } catch {}
