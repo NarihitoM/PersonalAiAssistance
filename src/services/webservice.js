@@ -110,6 +110,7 @@ export async function webSearch(query) {
 }
 
 export async function webScrape(url, { onlyMainContent = true, formats = ["markdown"] } = {}) {
+    const mainOnly = onlyMainContent !== false && onlyMainContent !== "false";
     const res = await fetch(url, {
         headers: { "User-Agent": USER_AGENT },
         signal: AbortSignal.timeout(30000)
@@ -117,7 +118,7 @@ export async function webScrape(url, { onlyMainContent = true, formats = ["markd
     if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
     const html = await res.text();
     const title = extractTitle(html);
-    const raw = formats.includes("markdown") ? htmlToMarkdown(html, onlyMainContent) : html;
+    const raw = formats.includes("markdown") ? htmlToMarkdown(html, mainOnly) : html;
     const truncated = raw.length > 15000 ? raw.slice(0, 15000) + "\n\n[truncated - content too long]" : raw;
     return {
         url: res.url || url,
