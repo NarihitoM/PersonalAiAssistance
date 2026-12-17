@@ -1,6 +1,7 @@
 import telegramifyMarkdown from "telegramify-markdown";
 import userquery from "../models/userquery.js";
 import PDFParser from "pdf2json";
+import zlib from "zlib";
 
 export const IMAGE_COOLDOWN_MS = 1 * 60 * 1000;
 
@@ -296,4 +297,144 @@ export const getPdfTextFromUrl = async (fileUrl) => {
         });
         pdfParser.parseBuffer(buffer);
     });
+};
+
+function decodeXmlEntities(str) {
+    return str
+        .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, "\"")
+        .replace(/&apos;/g, "'")
+        .replace(/&amp;/g, "&");
+}
+
+function extractZipEntries(buffer, matcher) {
+    let eocd = -1;
+    const minPos = Math.max(0, buffer.length - 65557);
+    for (let i = buffer.length - 22; i >= minPos; i--) {
+        if (buffer.readUInt32LE(i) === 0x06054b50) {
+            eocd = i;
+            break;
+        }
+    }
+    if (eocd === -1) throw new Error("Invalid XLSX archive");
+
+    const cdCount = buffer.readUInt16LE(eocd + 10);
+    const cdOffset = buffer.readUInt32LE(eocd + 16);
+    const entries = new Map();
+    let pos = cdOffset;
+
+    for (let i = 0; i < cdCount; i++) {
+        if (pos + 46 > buffer.length || buffer.readUInt32LE(pos) !== 0x02014b50) break;
+        const method = buffer.readUInt16LE(pos + 10);
+        const compSize = buffer.readUInt32LE(pos + 20);
+        const nameLen = buffer.readUInt16LE(pos + 28);
+        const extraLen = buffer.readUInt16LE(pos + 30);
+        const commentLen = buffer.readUInt16LE(pos + 32);
+        const localOffset = buffer.readUInt32LE(pos + 42);
+        const name = buffer.toString("utf-8", pos + 46, pos + 46 + nameLen);
+        pos += 46 + nameLen + extraLen + commentLen;
+
+        if (!matcher(name)) continue;
+        if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) continue;
+        const localNameLen = buffer.readUInt16LE(localOffset + 26);
+        const localExtraLen = buffer.readUInt16LE(localOffset + 28);
+        const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+        const raw = buffer.subarray(dataStart, dataStart + compSize);
+        if (method === 0) entries.set(name, raw.toString("utf-8"));
+        else if (method === 8) entries.set(name, zlib.inflateRawSync(raw).toString("utf-8"));
+    }
+
+    return entries;
+}
+
+function colRefToIndex(ref) {
+    const letters = (ref || "").match(/^[A-Z]+/i)?.[0]?.toUpperCase() || "";
+    let idx = 0;
+    for (let i = 0; i < letters.length; i++) {
+        idx = idx * 26 + (letters.charCodeAt(i) - 64);
+    }
+    return idx - 1;
+}
+
+function formatCsvCell(val) {
+    const str = String(val ?? "");
+    return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, "\"\"")}"` : str;
+}
+
+function parseSharedStrings(xml) {
+    if (!xml) return [];
+    const strings = [];
+    for (const si of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
+        const parts = [...si[1].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => decodeXmlEntities(m[1]));
+        strings.push(parts.join(""));
+    }
+    return strings;
+}
+
+function parseWorksheetXml(xml, sharedStrings) {
+    const rows = [];
+    for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+        const cells = [];
+        for (const cellMatch of rowMatch[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+            const attrs = cellMatch[1];
+            const inner = cellMatch[2];
+            const ref = attrs.match(/\br="([^"]+)"/)?.[1];
+            const type = attrs.match(/\bt="([^"]+)"/)?.[1] || "";
+            const colIdx = ref ? colRefToIndex(ref) : cells.length;
+            if (colIdx < 0) continue;
+
+            let value = "";
+            if (type === "s") {
+                const idx = Number(inner.match(/<v>([\s\S]*?)<\/v>/)?.[1]);
+                value = Number.isInteger(idx) ? (sharedStrings[idx] ?? "") : "";
+            } else if (type === "inlineStr") {
+                value = [...inner.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => decodeXmlEntities(m[1])).join("");
+            } else if (type === "b") {
+                value = inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] === "1" ? "TRUE" : "FALSE";
+            } else {
+                const raw = inner.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+                value = raw !== undefined ? decodeXmlEntities(raw) : "";
+            }
+
+            while (cells.length <= colIdx) cells.push("");
+            cells[colIdx] = value;
+        }
+        if (cells.some(c => c !== "")) {
+            rows.push(cells.map(formatCsvCell).join(","));
+        }
+    }
+    return rows.join("\n");
+}
+
+export function extractXlsxText(buffer) {
+    const entries = extractZipEntries(
+        buffer,
+        name => name === "xl/workbook.xml" || name === "xl/sharedStrings.xml" || /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)
+    );
+    const sharedStrings = parseSharedStrings(entries.get("xl/sharedStrings.xml"));
+    const workbookXml = entries.get("xl/workbook.xml") || "";
+    const sheetNames = [...workbookXml.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map(m => decodeXmlEntities(m[1]));
+
+    const sheetKeys = [...entries.keys()]
+        .filter(k => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+        .sort((a, b) => Number(a.match(/sheet(\d+)/i)[1]) - Number(b.match(/sheet(\d+)/i)[1]));
+
+    if (!sheetKeys.length) throw new Error("No worksheets found in XLSX file");
+
+    const sheets = sheetKeys.map((key, i) => ({
+        name: sheetNames[i] || `Sheet${i + 1}`,
+        csv: parseWorksheetXml(entries.get(key), sharedStrings)
+    }));
+
+    if (sheets.length === 1) return sheets[0].csv;
+    return sheets.map(s => `--- Sheet: ${s.name} ---\n${s.csv}`).join("\n\n");
+}
+
+export const getXlsxTextFromUrl = async (fileUrl) => {
+    const response = await fetchUrlWithRetry(fileUrl);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    return extractXlsxText(buffer);
 };

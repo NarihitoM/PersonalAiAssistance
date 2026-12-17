@@ -45,6 +45,22 @@ function withCurrentTime(messages) {
     return copy;
 }
 
+function assertValidResponse(res) {
+    const msg = res?.choices?.[0]?.message;
+    if (!msg) {
+        const err = new Error("Empty model response");
+        err.isToolFormatError = true;
+        throw err;
+    }
+    const content = typeof msg.content === "string" ? msg.content : "";
+    if (!msg.tool_calls?.length && (/Could not execute tool\(s\):/i.test(content) || /<\/?value#[a-f0-9]+>/i.test(content))) {
+        const err = new Error(`Malformed tool response from provider: ${content.slice(0, 200)}`);
+        err.isToolFormatError = true;
+        throw err;
+    }
+    return res;
+}
+
 export async function chatCompletion(params) {
     params = { ...params, messages: withCurrentTime(params.messages) };
     let lastErr;
@@ -54,12 +70,12 @@ export async function chatCompletion(params) {
             continue;
         }
         try {
-            const res = await xkiro.chat.completions.create({ ...params, model: fallbackModel });
+            const res = assertValidResponse(await xkiro.chat.completions.create({ ...params, model: fallbackModel }));
             await clearModelFailed(fallbackModel);
             return res;
         } catch (err) {
             console.log(`xkiro model ${fallbackModel} failed:`, err.message);
-            await markModelFailed(fallbackModel);
+            if (!err.isToolFormatError) await markModelFailed(fallbackModel);
             lastErr = err;
         }
     }
@@ -70,12 +86,12 @@ export async function chatCompletion(params) {
         }
         try {
             console.log(`xkiro all models failed, trying Uno ${unoModel}`);
-            const res = await uno.chat.completions.create({ ...params, model: unoModel });
+            const res = assertValidResponse(await uno.chat.completions.create({ ...params, model: unoModel }));
             await clearModelFailed(unoModel);
             return res;
         } catch (err) {
             console.log(`uno model ${unoModel} failed:`, err.message);
-            await markModelFailed(unoModel);
+            if (!err.isToolFormatError) await markModelFailed(unoModel);
             lastErr = err;
         }
     }
@@ -84,12 +100,12 @@ export async function chatCompletion(params) {
     } else {
         try {
             console.log("uno all models failed, falling back to Groq");
-            const res = await groq.chat.completions.create({ ...params, model: GROQ_FALLBACK_MODEL });
+            const res = assertValidResponse(await groq.chat.completions.create({ ...params, model: GROQ_FALLBACK_MODEL }));
             await clearModelFailed(GROQ_FALLBACK_MODEL);
             return res;
         } catch (err) {
             console.log(`groq model ${GROQ_FALLBACK_MODEL} failed:`, err.message);
-            await markModelFailed(GROQ_FALLBACK_MODEL);
+            if (!err.isToolFormatError) await markModelFailed(GROQ_FALLBACK_MODEL);
             lastErr = err;
         }
     }
@@ -99,12 +115,12 @@ export async function chatCompletion(params) {
         } else {
             try {
                 console.log("groq failed, falling back to Gemini");
-                const res = await geminiChatCompletion(params);
+                const res = assertValidResponse(await geminiChatCompletion(params));
                 await clearModelFailed(geminiChatModel);
                 return res;
             } catch (err) {
                 console.log(`gemini model ${geminiChatModel} failed:`, err.message);
-                await markModelFailed(geminiChatModel);
+                if (!err.isToolFormatError) await markModelFailed(geminiChatModel);
                 lastErr = err;
             }
         }
@@ -115,12 +131,12 @@ export async function chatCompletion(params) {
         } else {
             try {
                 console.log("gemini failed, falling back to Mistral");
-                const res = await mistralChatCompletion(params);
+                const res = assertValidResponse(await mistralChatCompletion(params));
                 await clearModelFailed(mistralChatModel);
                 return res;
             } catch (err) {
                 console.log(`mistral model ${mistralChatModel} failed:`, err.message);
-                await markModelFailed(mistralChatModel);
+                if (!err.isToolFormatError) await markModelFailed(mistralChatModel);
                 lastErr = err;
             }
         }

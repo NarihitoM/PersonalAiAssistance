@@ -41,6 +41,10 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
         if (String(aimessage || "").trim() === "NO_REPLY") return;
 
+        if (/Could not execute tool\(s\):/i.test(String(aimessage || ""))) {
+            throw new Error(`Provider tool execution error: ${String(aimessage).slice(0, 200)}`);
+        }
+
         if (!aimessage || !String(aimessage).trim()) {
             console.log("handleAIResponse: empty content, raw response:", JSON.stringify(responseMessage).slice(0, 2000));
             aimessage = responseMessage.content || "";
@@ -496,14 +500,31 @@ function withMathRendering(html) {
     return `${KATEX_HEAD}\n${html}`;
 }
 
+function normalizeFileType(filetype, filename) {
+    const cleaned = String(filetype || "")
+        .replace(/<value#[a-f0-9]+>/gi, "")
+        .trim()
+        .toLowerCase()
+        .replace(/^\./, "");
+    const ext = path.extname(String(filename || "")).toLowerCase().replace(/^\./, "");
+    const raw = cleaned || ext || "txt";
+    if (raw === "md") return "markdown";
+    if (raw === "yml") return "yaml";
+    if (raw === "xlsx" || raw === "xls" || raw === "sheet" || raw === "spreadsheet") return "csv";
+    return raw;
+}
+
 async function sendGeneratedFile(bot, chatid, options, { filename, filetype, filecontent, message }) {
+    const safeFilename = path.basename(String(filename || "file.txt").replace(/<value#[a-f0-9]+>/gi, "").trim()) || "file.txt";
+    const normalizedType = normalizeFileType(filetype, safeFilename);
+
     await withChatAction(bot, chatid, "upload_document", options, async () => {
         await userquery.findOneAndUpdate({ userid: chatid }, {
-            $push: { messages: { role: "assistant", content: `${message}\n[Sent file: ${filename}. To change this file later, call edit_file.]` } },
-            $set: { lastFile: { filename, filetype, filecontent } }
+            $push: { messages: { role: "assistant", content: `${message}\n[Sent file: ${safeFilename}. To change this file later, call edit_file.]` } },
+            $set: { lastFile: { filename: safeFilename, filetype: normalizedType, filecontent } }
         }, { upsert: true });
 
-        if (filetype === "pdf") {
+        if (normalizedType === "pdf") {
             const pdfDoc = new PDFDocument({ margin: 50 });
             const writableStream = new streamBuffers.WritableStreamBuffer();
 
@@ -515,22 +536,26 @@ async function sendGeneratedFile(bot, chatid, options, { filename, filetype, fil
 
             await bot.sendDocument(chatid, writableStream.getContents(), {
                 ...options,
-                title: filename,
+                title: safeFilename,
                 caption: message
-            }, { filename, contentType: "application/pdf" });
+            }, { filename: safeFilename, contentType: "application/pdf" });
         } else {
-            const filePath = path.join(os.tmpdir(), filename);
-            const content = filetype === "txt" || filetype === "text"
+            const filePath = path.join(os.tmpdir(), safeFilename);
+            const content = normalizedType === "txt" || normalizedType === "text"
                 ? stripInlineMarkdown(filecontent)
-                : filetype === "html"
+                : normalizedType === "html"
                     ? withMathRendering(filecontent)
                     : filecontent;
             fs.writeFileSync(filePath, content, "utf-8");
 
-            await bot.sendDocument(chatid, filePath, {
-                ...options,
-                caption: message
-            });
+            try {
+                await bot.sendDocument(chatid, filePath, {
+                    ...options,
+                    caption: message
+                });
+            } finally {
+                fs.unlink(filePath, () => {});
+            }
         }
     });
 }

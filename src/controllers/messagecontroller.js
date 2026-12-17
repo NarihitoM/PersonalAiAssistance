@@ -10,7 +10,7 @@ import ffmpegPath from "ffmpeg-static";
 import path from "path";
 import os from "os";
 import fs from "fs";
-import { withTypingAction, sendBotMessage, getPdfTextFromUrl, fileRef, getTelegramFileLink, fetchUrlWithRetry } from "../utils/utils.js";
+import { withTypingAction, sendBotMessage, getPdfTextFromUrl, getXlsxTextFromUrl, fileRef, getTelegramFileLink, fetchUrlWithRetry } from "../utils/utils.js";
 
 ffmpeg.setFfmpegPath(ffmpegPath);
 
@@ -81,48 +81,87 @@ async function describeAnimation(bot, msg, options) {
     }
 }
 
+const TEXT_DOCUMENT_TYPES = {
+    txt: { label: "File(txt)", filetype: "txt" },
+    csv: { label: "CSV", filetype: "csv" },
+    tsv: { label: "CSV", filetype: "csv" },
+    yml: { label: "YAML", filetype: "yaml" },
+    yaml: { label: "YAML", filetype: "yaml" },
+    json: { label: "JSON", filetype: "json" },
+    md: { label: "Markdown", filetype: "markdown" },
+    markdown: { label: "Markdown", filetype: "markdown" },
+    xml: { label: "XML", filetype: "xml" },
+    sql: { label: "SQL", filetype: "sql" },
+    html: { label: "HTML", filetype: "html" },
+    css: { label: "CSS", filetype: "css" },
+    js: { label: "JS", filetype: "js" },
+    py: { label: "Python", filetype: "py" }
+};
+
+function resolveDocumentKind(mime, filename) {
+    const ext = path.extname(String(filename || "")).toLowerCase().replace(/^\./, "");
+    if (mime?.startsWith("image/")) return { kind: "image" };
+    if (mime === "application/pdf" || ext === "pdf") return { kind: "pdf" };
+    if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || ext === "docx") return { kind: "docx" };
+    if (mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || ext === "xlsx") return { kind: "xlsx" };
+    if (TEXT_DOCUMENT_TYPES[ext]) return { kind: "text", ...TEXT_DOCUMENT_TYPES[ext] };
+    if (mime === "text/csv" || mime === "application/csv") return { kind: "text", ...TEXT_DOCUMENT_TYPES.csv };
+    if (mime === "text/yaml" || mime === "text/x-yaml" || mime === "application/yaml" || mime === "application/x-yaml") return { kind: "text", ...TEXT_DOCUMENT_TYPES.yaml };
+    if (mime === "application/json") return { kind: "text", ...TEXT_DOCUMENT_TYPES.json };
+    if (mime === "text/markdown") return { kind: "text", ...TEXT_DOCUMENT_TYPES.md };
+    if (mime === "text/plain") return { kind: "text", ...TEXT_DOCUMENT_TYPES.txt };
+    return null;
+}
+
 async function describeDocument(bot, msg, options, preAnalyze) {
     const { mime_type: mime, file_id: fileid, file_name: filename, file_size: fileSize } = msg.document;
     if (fileSize > TELEGRAM_MAX_FILE_SIZE) {
         return { reject: "This file is larger than 20MB. Telegram bots can only download files up to 20MB. Please send a smaller file." };
     }
     const captiontext = msg.caption ? `text : ${msg.caption}` : "text : Please analyse this file";
+    const doc = resolveDocumentKind(mime, filename);
 
-    if (mime?.startsWith("image/")) {
-        return { content: await describeImage(bot, fileid, captiontext, "User sent an image document", preAnalyze) };
+    if (!doc) {
+        return { reject: "This file type is not supported. Supported files: txt, pdf, docx, csv, xlsx, yml/yaml, json, markdown, xml, sql, html, css, js, py, and images." };
     }
 
-    const isSupportedDoc =
-        mime === "text/plain" ||
-        mime === "application/pdf" ||
-        mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    if (!isSupportedDoc) return null;
+    if (doc.kind === "image") {
+        return { content: await describeImage(bot, fileid, captiontext, "User sent an image document", preAnalyze) };
+    }
 
     const filelink = await getTelegramFileLink(bot, fileid);
     await bot.sendChatAction(msg.chat.id, "typing", options);
 
-    if (mime === "text/plain") {
+    if (doc.kind === "text") {
         const res = await fetchUrlWithRetry(filelink);
         const data = Buffer.from(await res.arrayBuffer()).toString("utf-8");
         return {
-            content: `File(txt) : ${data},${captiontext}`,
-            lastFile: { filename: filename || "file.txt", filetype: "txt", filecontent: data }
+            content: `${doc.label} : ${data},${captiontext}`,
+            lastFile: { filename: filename || `file.${doc.filetype}`, filetype: doc.filetype, filecontent: data }
         };
     }
-    if (mime === "application/pdf") {
+    if (doc.kind === "pdf") {
         const pdfText = await getPdfTextFromUrl(filelink);
         return {
             content: `PDF : ${pdfText},${captiontext}`,
             lastFile: { filename: filename || "file.pdf", filetype: "pdf", filecontent: pdfText }
         };
     }
-    if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+    if (doc.kind === "xlsx") {
+        const sheetText = await getXlsxTextFromUrl(filelink);
+        const csvName = filename ? filename.replace(/\.xlsx$/i, ".csv") : "sheet.csv";
+        return {
+            content: `Sheet(xlsx) : ${sheetText},${captiontext}`,
+            lastFile: { filename: csvName, filetype: "csv", filecontent: sheetText }
+        };
+    }
+    if (doc.kind === "docx") {
         const res = await fetchUrlWithRetry(filelink);
         const buffer = Buffer.from(await res.arrayBuffer());
         const result = await mammoth.extractRawText({ buffer });
         return { content: `DOCX : ${result.value},${captiontext}` };
     }
-    return null;
+    return { reject: "This file type is not supported. Supported files: txt, pdf, docx, csv, xlsx, yml/yaml, json, markdown, xml, sql, html, css, js, py, and images." };
 }
 
 async function describeMessage(bot, msg, options, { preAnalyze = false } = {}) {
@@ -187,7 +226,14 @@ async function describeMessage(bot, msg, options, { preAnalyze = false } = {}) {
     return null;
 }
 
-async function askAI(bot, chatid, options, content, lastFile, attempt) {
+function getSenderInfo(msg) {
+    const ownerId = Number(process.env.CHATID);
+    const isOwner = Boolean(ownerId && msg.from?.id === ownerId);
+    const senderName = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || msg.from?.username || "";
+    return { isOwner, senderName };
+}
+
+async function askAI(bot, chatid, options, content, lastFile, attempt, senderInfo) {
     if (attempt === 1) await userquery.findOneAndUpdate({
         userid: chatid
     }, {
@@ -202,7 +248,7 @@ async function askAI(bot, chatid, options, content, lastFile, attempt) {
     const messages = [
         {
             role: "system",
-            content: getSystemPrompt()
+            content: getSystemPrompt(senderInfo)
         },
         ...historymessage.messages.slice(-6).map((element) => ({
             role: element.role,
@@ -257,7 +303,7 @@ export const message = (bot) => async (msg, businessConnectionId, attempt = 1) =
             await sendBotMessage(bot, chatid, item.reject, options);
             return;
         }
-        await askAI(bot, chatid, options, item.content, item.lastFile, attempt);
+        await askAI(bot, chatid, options, item.content, item.lastFile, attempt, getSenderInfo(msg));
     } catch (err) {
         await handleFailure(bot, chatid, options, err, attempt, () => message(bot)(msg, businessConnectionId, attempt + 1));
     }
@@ -287,7 +333,7 @@ export const messageBatch = (bot) => async (msgs, businessConnectionId, attempt 
         if (!parts.length) return;
 
         const content = `The user sent ${msgs.length} items together in one album. Consider all of them together and reply once.\n\n${parts.join("\n\n")}`;
-        await askAI(bot, chatid, options, content, lastFile, attempt);
+        await askAI(bot, chatid, options, content, lastFile, attempt, getSenderInfo(msgs[0]));
     } catch (err) {
         await handleFailure(bot, chatid, options, err, attempt, () => messageBatch(bot)(msgs, businessConnectionId, attempt + 1));
     }

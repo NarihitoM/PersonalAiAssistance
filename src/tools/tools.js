@@ -9,7 +9,7 @@ export const tools = [
                 properties: {
                     message: { type: "string", description: "Message to send along with the file" },
                     filename: { type: "string", description: "Filename with extension, e.g. report.pdf, data.csv, script.js" },
-                    filetype: { type: "string", enum: ["text", "html", "pdf", "csv", "json", "markdown", "js", "css", "py", "xml", "yaml", "sql", "txt"] },
+                    filetype: { type: "string", description: "File type: text, txt, html, pdf, csv, json, markdown, js, css, py, xml, yaml, or sql" },
                     filecontent: { type: "string", description: "Full file content. If a video transcript, include timestamps and an overall summary." }
                 },
                 required: ["message", "filename", "filetype", "filecontent"]
