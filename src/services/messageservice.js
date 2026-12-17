@@ -118,7 +118,15 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
             const sentFileId = sent?.photo?.[sent.photo.length - 1]?.file_id;
             await userquery.findOneAndUpdate({ userid: chatid }, {
-                $push: { messages: { role: "assistant", content: args.message } },
+                $push: {
+                    messages: { role: "assistant", content: args.message },
+                    ...(sentFileId ? {
+                        recentImages: {
+                            $each: [{ fileId: sentFileId, caption: args.message || "", source: "assistant" }],
+                            $slice: -5
+                        }
+                    } : {})
+                },
                 ...(sentFileId ? { $set: { lastImage: { fileId: sentFileId, caption: args.message || "" } } } : {})
             }, { upsert: true });
         } catch (err) {
@@ -157,7 +165,15 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
             const sentFileId = sent?.photo?.[sent.photo.length - 1]?.file_id;
             await userquery.findOneAndUpdate({ userid: chatid }, {
-                $push: { messages: { role: "assistant", content: args.message } },
+                $push: {
+                    messages: { role: "assistant", content: args.message },
+                    ...(sentFileId ? {
+                        recentImages: {
+                            $each: [{ fileId: sentFileId, caption: args.message || "", source: "assistant" }],
+                            $slice: -5
+                        }
+                    } : {})
+                },
                 ...(sentFileId ? { $set: { lastImage: { fileId: sentFileId, caption: args.message || "" } } } : {})
             }, { upsert: true });
         } catch (err) {

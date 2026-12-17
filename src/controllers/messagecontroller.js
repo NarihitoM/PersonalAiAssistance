@@ -15,6 +15,8 @@ import { withTypingAction, sendBotMessage, getPdfTextFromUrl, getXlsxTextFromUrl
 ffmpeg.setFfmpegPath(ffmpegPath);
 
 const MAX_AI_RETRIES = 3;
+const MAX_RECENT_IMAGES = 5;
+const HISTORY_MESSAGE_LIMIT = 12;
 const TELEGRAM_MAX_FILE_SIZE = 20 * 1024 * 1024;
 
 function describeReply(msg) {
@@ -249,10 +251,19 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
         ...(lastFile ? { lastFile } : {}),
         ...(lastImage ? { lastImage } : {})
     };
+    const pushFields = {
+        messages: { role: "user", content },
+        ...(lastImage ? {
+            recentImages: {
+                $each: [{ fileId: lastImage.fileId, caption: lastImage.caption || "", source: "user" }],
+                $slice: -MAX_RECENT_IMAGES
+            }
+        } : {})
+    };
     if (attempt === 1) await userquery.findOneAndUpdate({
         userid: chatid
     }, {
-        $push: { messages: { role: "user", content } },
+        $push: pushFields,
         ...(Object.keys(setFields).length ? { $set: setFields } : {})
     }, {
         upsert: true
@@ -263,9 +274,13 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
     const messages = [
         {
             role: "system",
-            content: getSystemPrompt({ ...senderInfo, lastImage: historymessage?.lastImage })
+            content: getSystemPrompt({
+                ...senderInfo,
+                lastImage: historymessage?.lastImage,
+                recentImages: historymessage?.recentImages
+            })
         },
-        ...historymessage.messages.slice(-6).map((element) => ({
+        ...historymessage.messages.slice(-HISTORY_MESSAGE_LIMIT).map((element) => ({
             role: element.role,
             content: element.content
         }))

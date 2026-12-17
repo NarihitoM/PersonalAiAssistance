@@ -12,6 +12,13 @@ const User = await mongoose.Schema({
         fileId : { type : String },
         caption : { type : String }
     },
+    recentImages : [
+        {
+            fileId : { type : String },
+            caption : { type : String },
+            source : { type : String }
+        }
+    ],
     messages : [
         {
             role : {type : String},
