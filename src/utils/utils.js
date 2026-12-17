@@ -256,7 +256,8 @@ function splitMessage(text, limit = TELEGRAM_MESSAGE_LIMIT) {
 }
 
 export async function sendBotMessage(bot, chatid, text, options = {}) {
-    const safeText = text && String(text).trim() ? String(text) : "Sorry, I couldn't generate a response. Please try again.";
+    const cleaned = String(text || "").replace(/<\/?value#[a-f0-9]+>/gi, "");
+    const safeText = cleaned.trim() ? cleaned : "Sorry, I couldn't generate a response. Please try again.";
     await bot.sendChatAction(chatid, "typing", options);
 
     const chunks = splitMessage(safeText);

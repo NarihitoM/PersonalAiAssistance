@@ -45,6 +45,23 @@ function withCurrentTime(messages) {
     return copy;
 }
 
+function stripValueTags(str) {
+    return typeof str === "string" ? str.replace(/<\/?value#[a-f0-9]+>/gi, "") : str;
+}
+
+function sanitizeToolArgs(value) {
+    if (typeof value === "string") return stripValueTags(value);
+    if (Array.isArray(value)) return value.map(sanitizeToolArgs);
+    if (value && typeof value === "object") {
+        const cleaned = {};
+        for (const [k, v] of Object.entries(value)) {
+            cleaned[k] = sanitizeToolArgs(v);
+        }
+        return cleaned;
+    }
+    return value;
+}
+
 function assertValidResponse(res) {
     const msg = res?.choices?.[0]?.message;
     if (!msg) {
@@ -53,10 +70,24 @@ function assertValidResponse(res) {
         throw err;
     }
     const content = typeof msg.content === "string" ? msg.content : "";
-    if (!msg.tool_calls?.length && (/Could not execute tool\(s\):/i.test(content) || /<\/?value#[a-f0-9]+>/i.test(content))) {
+    if (!msg.tool_calls?.length && /Could not execute tool\(s\):/i.test(content)) {
         const err = new Error(`Malformed tool response from provider: ${content.slice(0, 200)}`);
         err.isToolFormatError = true;
         throw err;
+    }
+    if (typeof msg.content === "string") {
+        msg.content = stripValueTags(msg.content);
+    }
+    if (Array.isArray(msg.tool_calls)) {
+        for (const tc of msg.tool_calls) {
+            if (typeof tc?.function?.arguments !== "string") continue;
+            try {
+                const parsed = JSON.parse(tc.function.arguments);
+                tc.function.arguments = JSON.stringify(sanitizeToolArgs(parsed));
+            } catch {
+                tc.function.arguments = stripValueTags(tc.function.arguments);
+            }
+        }
     }
     return res;
 }
