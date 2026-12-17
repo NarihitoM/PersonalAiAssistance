@@ -8,6 +8,10 @@ const User = await mongoose.Schema({
         filetype : { type : String },
         filecontent : { type : String }
     },
+    lastImage : {
+        fileId : { type : String },
+        caption : { type : String }
+    },
     messages : [
         {
             role : {type : String},

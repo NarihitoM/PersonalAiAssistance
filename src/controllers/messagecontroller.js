@@ -126,7 +126,10 @@ async function describeDocument(bot, msg, options, preAnalyze) {
     }
 
     if (doc.kind === "image") {
-        return { content: await describeImage(bot, fileid, captiontext, "User sent an image document", preAnalyze) };
+        return {
+            content: await describeImage(bot, fileid, captiontext, "User sent an image document", preAnalyze),
+            lastImage: { fileId: fileid, caption: msg.caption || "" }
+        };
     }
 
     const filelink = await getTelegramFileLink(bot, fileid);
@@ -166,23 +169,31 @@ async function describeDocument(bot, msg, options, preAnalyze) {
 
 async function describeMessage(bot, msg, options, { preAnalyze = false } = {}) {
     if (msg.text) {
-        let replyImageUrl = "";
+        let replyImageId = "";
         if (msg.reply_to_message?.photo) {
-            replyImageUrl = fileRef(msg.reply_to_message.photo[msg.reply_to_message.photo.length - 1].file_id);
+            replyImageId = msg.reply_to_message.photo[msg.reply_to_message.photo.length - 1].file_id;
         } else if (msg.reply_to_message?.document?.mime_type?.startsWith("image/")) {
-            replyImageUrl = fileRef(msg.reply_to_message.document.file_id);
+            replyImageId = msg.reply_to_message.document.file_id;
         }
+        const replyImageUrl = replyImageId ? fileRef(replyImageId) : "";
         const replyPart = replyImageUrl
             ? ` [Replying to image at URL: ${replyImageUrl} - if user asks to edit this image, call edit_image with this image_url]`
             : describeReply(msg);
         const youtubeLink = msg.text.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)[\w-]{11}\S*/)?.[0];
         const youtubePart = youtubeLink ? ` [YouTube video link detected: ${youtubeLink} - call youtube_transcript with this url to get its content before answering]` : "";
-        return { content: `text : ${msg.text}${replyPart}${youtubePart}` };
+        return {
+            content: `text : ${msg.text}${replyPart}${youtubePart}`,
+            ...(replyImageId ? { lastImage: { fileId: replyImageId, caption: msg.reply_to_message?.caption || "" } } : {})
+        };
     }
 
     if (msg.photo) {
+        const fileId = msg.photo[msg.photo.length - 1].file_id;
         const captionmsg = msg.caption ? `Caption : ${msg.caption}` : "";
-        return { content: await describeImage(bot, msg.photo[msg.photo.length - 1].file_id, captionmsg, "User sent an image", preAnalyze) };
+        return {
+            content: await describeImage(bot, fileId, captionmsg, "User sent an image", preAnalyze),
+            lastImage: { fileId, caption: msg.caption || "" }
+        };
     }
 
     if (msg.animation) return describeAnimation(bot, msg, options);
@@ -233,12 +244,16 @@ function getSenderInfo(msg) {
     return { isOwner, senderName };
 }
 
-async function askAI(bot, chatid, options, content, lastFile, attempt, senderInfo) {
+async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt, senderInfo) {
+    const setFields = {
+        ...(lastFile ? { lastFile } : {}),
+        ...(lastImage ? { lastImage } : {})
+    };
     if (attempt === 1) await userquery.findOneAndUpdate({
         userid: chatid
     }, {
         $push: { messages: { role: "user", content } },
-        ...(lastFile ? { $set: { lastFile } } : {})
+        ...(Object.keys(setFields).length ? { $set: setFields } : {})
     }, {
         upsert: true
     });
@@ -248,7 +263,7 @@ async function askAI(bot, chatid, options, content, lastFile, attempt, senderInf
     const messages = [
         {
             role: "system",
-            content: getSystemPrompt(senderInfo)
+            content: getSystemPrompt({ ...senderInfo, lastImage: historymessage?.lastImage })
         },
         ...historymessage.messages.slice(-6).map((element) => ({
             role: element.role,
@@ -303,7 +318,7 @@ export const message = (bot) => async (msg, businessConnectionId, attempt = 1) =
             await sendBotMessage(bot, chatid, item.reject, options);
             return;
         }
-        await askAI(bot, chatid, options, item.content, item.lastFile, attempt, getSenderInfo(msg));
+        await askAI(bot, chatid, options, item.content, item.lastFile, item.lastImage, attempt, getSenderInfo(msg));
     } catch (err) {
         await handleFailure(bot, chatid, options, err, attempt, () => message(bot)(msg, businessConnectionId, attempt + 1));
     }
@@ -321,6 +336,7 @@ export const messageBatch = (bot) => async (msgs, businessConnectionId, attempt 
 
         const parts = [];
         let lastFile;
+        let lastImage;
         items.forEach((item, i) => {
             if (!item) return;
             if (item.reject) {
@@ -329,11 +345,12 @@ export const messageBatch = (bot) => async (msgs, businessConnectionId, attempt 
             }
             parts.push(`Item ${i + 1}: ${item.content}`);
             if (item.lastFile) lastFile = item.lastFile;
+            if (item.lastImage) lastImage = item.lastImage;
         });
         if (!parts.length) return;
 
         const content = `The user sent ${msgs.length} items together in one album. Consider all of them together and reply once.\n\n${parts.join("\n\n")}`;
-        await askAI(bot, chatid, options, content, lastFile, attempt, getSenderInfo(msgs[0]));
+        await askAI(bot, chatid, options, content, lastFile, lastImage, attempt, getSenderInfo(msgs[0]));
     } catch (err) {
         await handleFailure(bot, chatid, options, err, attempt, () => messageBatch(bot)(msgs, businessConnectionId, attempt + 1));
     }

@@ -66,11 +66,11 @@ export const tools = [
         type: "function",
         function: {
             name: "edit_image",
-            description: "Edit/transform an existing image that the user sent. Use when user sends a photo (User sent an image at URL: ...) and asks to edit, change, remove, add, filter, restyle, cartoonify, or transform it. Pass the exact image_url from the user's message and a detailed edit instruction.",
+            description: "Edit/transform an existing image that the user sent (now or earlier in this chat) or the last generated/edited image. Use whenever user asks to edit, change, remove, add, filter, restyle, cartoonify, or transform a photo. Pass the exact tg-file:... image_url from the user's message or from 'Most recent image in this chat: ...'.",
             parameters: {
                 type: "object",
                 properties: {
-                    image_url: { type: "string", description: "Exact image reference from the user's 'User sent an image at URL: ...' message, usually a tg-file:... reference - copy it verbatim" },
+                    image_url: { type: "string", description: "Exact tg-file:... reference from the user's message or from 'Most recent image in this chat: ...' - copy it verbatim" },
                     prompt: { type: "string", description: "Detailed edit instruction, e.g. 'make background blur, add sunglasses, change to anime style while keeping face identity'" },
                     message: { type: "string", description: "Caption/message to send along with the edited image" }
                 },

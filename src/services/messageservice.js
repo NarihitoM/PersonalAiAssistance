@@ -111,13 +111,15 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
             await userquery.findOneAndUpdate({ userid: chatid }, { lastImageGeneratedAt: new Date() });
 
-            await bot.sendPhoto(chatid, image, {
+            const sent = await bot.sendPhoto(chatid, image, {
                 ...options,
                 caption: args.message
             });
 
+            const sentFileId = sent?.photo?.[sent.photo.length - 1]?.file_id;
             await userquery.findOneAndUpdate({ userid: chatid }, {
-                $push: { messages: { role: "assistant", content: args.message } }
+                $push: { messages: { role: "assistant", content: args.message } },
+                ...(sentFileId ? { $set: { lastImage: { fileId: sentFileId, caption: args.message || "" } } } : {})
             }, { upsert: true });
         } catch (err) {
             console.log("Image generation failed:", err.message);
@@ -148,13 +150,15 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
             await userquery.findOneAndUpdate({ userid: chatid }, { lastImageGeneratedAt: new Date() });
 
-            await bot.sendPhoto(chatid, image, {
+            const sent = await bot.sendPhoto(chatid, image, {
                 ...options,
                 caption: args.message
             });
 
+            const sentFileId = sent?.photo?.[sent.photo.length - 1]?.file_id;
             await userquery.findOneAndUpdate({ userid: chatid }, {
-                $push: { messages: { role: "assistant", content: args.message } }
+                $push: { messages: { role: "assistant", content: args.message } },
+                ...(sentFileId ? { $set: { lastImage: { fileId: sentFileId, caption: args.message || "" } } } : {})
             }, { upsert: true });
         } catch (err) {
             console.log("Image edit failed:", err.message);
