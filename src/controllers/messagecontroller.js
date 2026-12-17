@@ -9,14 +9,13 @@ import ffmpeg from "fluent-ffmpeg";
 import ffmpegPath from "ffmpeg-static";
 import path from "path";
 import os from "os";
-import https from "https";
 import fs from "fs";
-import { withTypingAction, sendBotMessage, getPdfTextFromUrl, fileRef } from "../utils/utils.js";
+import { withTypingAction, sendBotMessage, getPdfTextFromUrl, fileRef, getTelegramFileLink, fetchUrlWithRetry } from "../utils/utils.js";
 
 ffmpeg.setFfmpegPath(ffmpegPath);
 
-//SUPER MESSAGE
 const MAX_AI_RETRIES = 3;
+const TELEGRAM_MAX_FILE_SIZE = 20 * 1024 * 1024;
 
 function describeReply(msg) {
     const r = msg.reply_to_message;
@@ -34,7 +33,7 @@ async function describeImage(bot, fileId, caption, label, preAnalyze) {
     const ref = fileRef(fileId);
     if (preAnalyze) {
         try {
-            const analysis = await analyzeImage(systempromptforimage, await bot.getFileLink(fileId), caption);
+            const analysis = await analyzeImage(systempromptforimage, await getTelegramFileLink(bot, fileId), caption);
             return `${label} at URL: ${ref} ${caption} - This image is already analyzed, do not call analyze_image for it. What the image shows: ${analysis}`;
         } catch (err) {
             console.log("Image pre-analysis failed:", err.message);
@@ -44,7 +43,10 @@ async function describeImage(bot, fileId, caption, label, preAnalyze) {
 }
 
 async function describeAnimation(bot, msg, options) {
-    const filelink = await bot.getFileLink(msg.animation.file_id);
+    if (msg.animation.file_size > TELEGRAM_MAX_FILE_SIZE) {
+        return { reject: "This animation is larger than 20MB. Please send a smaller file." };
+    }
+    const filelink = await getTelegramFileLink(bot, msg.animation.file_id);
 
     await bot.sendChatAction(msg.chat.id, "typing", options);
 
@@ -53,42 +55,55 @@ async function describeAnimation(bot, msg, options) {
     const screenshotName = `ss-anim-${Date.now()}.jpg`;
     const tmpScreenshotPath = path.join(tmpScreenshotDir, screenshotName);
 
-    await new Promise((resolve, reject) => {
-        const file = fs.createWriteStream(tmpAnimationPath);
-        https.get(filelink, (res) => {
-            res.pipe(file);
-            file.on("finish", resolve);
-            file.on("error", reject);
-        }).on("error", reject);
-    });
+    try {
+        const res = await fetchUrlWithRetry(filelink);
+        fs.writeFileSync(tmpAnimationPath, Buffer.from(await res.arrayBuffer()));
 
-    await new Promise((resolve, reject) => {
-        ffmpeg(tmpAnimationPath)
-            .screenshots({
-                count: 1,
-                timemarks: ["0"],
-                filename: screenshotName,
-                folder: tmpScreenshotDir
-            })
-            .on("end", resolve)
-            .on("error", reject);
-    });
+        await new Promise((resolve, reject) => {
+            ffmpeg(tmpAnimationPath)
+                .screenshots({
+                    count: 1,
+                    timemarks: ["0"],
+                    filename: screenshotName,
+                    folder: tmpScreenshotDir
+                })
+                .on("end", resolve)
+                .on("error", reject);
+        });
 
-    const screenshotBuffer = fs.readFileSync(tmpScreenshotPath);
-    const imagetext = await analyzeImageBuffer(systempromptforimage, screenshotBuffer, "", "image/jpeg");
-    fs.unlink(tmpScreenshotPath, () => {});
+        const screenshotBuffer = fs.readFileSync(tmpScreenshotPath);
+        const imagetext = await analyzeImageBuffer(systempromptforimage, screenshotBuffer, "", "image/jpeg");
 
-    return { content: `Gif : ${imagetext}` };
+        return { content: `Gif : ${imagetext}` };
+    } finally {
+        fs.unlink(tmpAnimationPath, () => {});
+        fs.unlink(tmpScreenshotPath, () => {});
+    }
 }
 
 async function describeDocument(bot, msg, options, preAnalyze) {
-    const { mime_type: mime, file_id: fileid, file_name: filename } = msg.document;
-    const filelink = await bot.getFileLink(fileid);
-    await bot.sendChatAction(msg.chat.id, "typing", options);
+    const { mime_type: mime, file_id: fileid, file_name: filename, file_size: fileSize } = msg.document;
+    if (fileSize > TELEGRAM_MAX_FILE_SIZE) {
+        return { reject: "This file is larger than 20MB. Telegram bots can only download files up to 20MB. Please send a smaller file." };
+    }
     const captiontext = msg.caption ? `text : ${msg.caption}` : "text : Please analyse this file";
 
+    if (mime?.startsWith("image/")) {
+        return { content: await describeImage(bot, fileid, captiontext, "User sent an image document", preAnalyze) };
+    }
+
+    const isSupportedDoc =
+        mime === "text/plain" ||
+        mime === "application/pdf" ||
+        mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    if (!isSupportedDoc) return null;
+
+    const filelink = await getTelegramFileLink(bot, fileid);
+    await bot.sendChatAction(msg.chat.id, "typing", options);
+
     if (mime === "text/plain") {
-        const data = Buffer.from(await (await fetch(filelink)).arrayBuffer()).toString("utf-8");
+        const res = await fetchUrlWithRetry(filelink);
+        const data = Buffer.from(await res.arrayBuffer()).toString("utf-8");
         return {
             content: `File(txt) : ${data},${captiontext}`,
             lastFile: { filename: filename || "file.txt", filetype: "txt", filecontent: data }
@@ -102,12 +117,10 @@ async function describeDocument(bot, msg, options, preAnalyze) {
         };
     }
     if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-        const buffer = Buffer.from(await (await fetch(filelink)).arrayBuffer());
+        const res = await fetchUrlWithRetry(filelink);
+        const buffer = Buffer.from(await res.arrayBuffer());
         const result = await mammoth.extractRawText({ buffer });
         return { content: `DOCX : ${result.value},${captiontext}` };
-    }
-    if (mime === "image/png" || mime === "image/jpeg") {
-        return { content: await describeImage(bot, fileid, captiontext, "User sent an image document", preAnalyze) };
     }
     return null;
 }
@@ -148,6 +161,9 @@ async function describeMessage(bot, msg, options, { preAnalyze = false } = {}) {
     }
 
     if (msg.voice) {
+        if (msg.voice.file_size > TELEGRAM_MAX_FILE_SIZE) {
+            return { reject: "This voice message is larger than 20MB. Please send a smaller one." };
+        }
         return { content: `User sent a voice message at URL: ${fileRef(msg.voice.file_id)} - Call transcribe_audio with audio_url to transcribe it before answering.` };
     }
 
@@ -162,6 +178,9 @@ async function describeMessage(bot, msg, options, { preAnalyze = false } = {}) {
     if (msg.document) return describeDocument(bot, msg, options, preAnalyze);
 
     if (msg.audio) {
+        if (msg.audio.file_size > TELEGRAM_MAX_FILE_SIZE) {
+            return { reject: "This audio file is larger than 20MB. Please send a smaller file." };
+        }
         return { content: `User sent an audio file at URL: ${fileRef(msg.audio.file_id)} Title: ${msg.audio.title || ""} Performer: ${msg.audio.performer || ""} - Call transcribe_audio with audio_url to transcribe it before answering.` };
     }
 

@@ -1,6 +1,7 @@
 import dns from "dns/promises";
 import net from "net";
 import { visionModels, geminiChatModel as cfgGeminiChatModel, geminiOpenAI } from "../config/gemini.js";
+import { fetchUrlWithRetry } from "../utils/utils.js";
 
 export const geminiChatModel = cfgGeminiChatModel;
 
@@ -18,11 +19,12 @@ export async function geminiChatCompletion(params) {
 
 
 function isPrivateIp(ip) {
-    if (net.isIPv4(ip)) {
-        const [a, b] = ip.split(".").map(Number);
+    const normalized = ip.toLowerCase().startsWith("::ffff:") ? ip.slice(7) : ip;
+    if (net.isIPv4(normalized)) {
+        const [a, b] = normalized.split(".").map(Number);
         return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a === 0;
     }
-    const lower = ip.toLowerCase();
+    const lower = normalized.toLowerCase();
     return lower === "::1" || lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80") || lower === "::";
 }
 
@@ -30,16 +32,23 @@ export async function assertPublicHttpsUrl(rawUrl) {
     const url = new URL(rawUrl);
     if (url.protocol !== "https:") throw new Error("Only https URLs are allowed");
 
-    const addresses = await dns.lookup(url.hostname, { all: true });
-    if (addresses.length === 0 || addresses.some(a => isPrivateIp(a.address))) {
+    let addresses;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+            addresses = await dns.lookup(url.hostname, { all: true });
+            break;
+        } catch (err) {
+            if (attempt === 2 || (err.code !== "EAI_AGAIN" && err.code !== "ETIMEDOUT")) throw err;
+            await new Promise(resolve => setTimeout(resolve, 300));
+        }
+    }
+    if (!addresses || addresses.length === 0 || addresses.some(a => isPrivateIp(a.address))) {
         throw new Error("URL resolves to a disallowed address");
     }
 }
 
 export async function analyzeImage(systemPrompt, imageUrl, captionText = "", knownMimeType = "") {
-    await assertPublicHttpsUrl(imageUrl);
-    const imageResponse = await fetch(imageUrl, { redirect: "error" });
-    if (!imageResponse.ok) throw new Error(`Failed to fetch image: ${imageResponse.status}`);
+    const imageResponse = await fetchUrlWithRetry(imageUrl, { assertUrl: assertPublicHttpsUrl });
     const buffer = Buffer.from(await imageResponse.arrayBuffer());
     let mimeType = knownMimeType || imageResponse.headers.get("content-type") || "";
     if (!mimeType || mimeType === "application/octet-stream" || !mimeType.startsWith("image/")) {

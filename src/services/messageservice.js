@@ -9,12 +9,11 @@ import ffmpeg from "fluent-ffmpeg";
 import ffmpegPath from "ffmpeg-static";
 import path from "path";
 import os from "os";
-import https from "https";
 import fs from "fs";
 import PDFDocument from "pdfkit";
 import streamBuffers from "stream-buffers";
 import { renderMarkdownToPdf, stripInlineMarkdown } from "../utils/markdownpdf.js";
-import { withPhotoAction, withTypingAction, withChatAction, checkImageCooldown, sendBotMessage, resolveFileUrl, isFileRef } from "../utils/utils.js";
+import { withPhotoAction, withTypingAction, withChatAction, checkImageCooldown, sendBotMessage, resolveFileUrl, isFileRef, isTelegramFileUrl, fetchUrlWithRetry } from "../utils/utils.js";
 import { toFile } from "groq-sdk";
 
 ffmpeg.setFfmpegPath(ffmpegPath);
@@ -22,8 +21,7 @@ ffmpeg.setFfmpegPath(ffmpegPath);
 const MAX_TOOL_DEPTH = 5;
 
 async function downloadAsFile(url, baseName) {
-    const res = await fetch(url, { redirect: "error" });
-    if (!res.ok) throw new Error(`Failed to download file: ${res.status}`);
+    const res = await fetchUrlWithRetry(url, { assertUrl: assertPublicHttpsUrl });
     const ext = url.split("?")[0].split(".").pop().toLowerCase();
     return toFile(Buffer.from(await res.arrayBuffer()), `${baseName}.${ext === "oga" ? "ogg" : ext}`);
 }
@@ -139,7 +137,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
         try {
             const image = await withPhotoAction(bot, chatid, options, async () => {
-                const imageUrl = await resolveFileUrl(bot, args.image_url);
+                const imageUrl = await resolveFileUrl(bot, args.image_url, messages);
                 await assertPublicHttpsUrl(imageUrl);
                 return editImage(imageUrl, args.prompt, { timeoutMs: 60000 });
             });
@@ -360,7 +358,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
     if (toolCall.function.name === "analyze_image") {
         let results;
         try {
-            results = await withTypingAction(bot, chatid, options, async () => analyzeImage(systempromptforimage, await resolveFileUrl(bot, args.image_url), args.prompt || ""));
+            results = await withTypingAction(bot, chatid, options, async () => analyzeImage(systempromptforimage, await resolveFileUrl(bot, args.image_url, messages), args.prompt || ""));
         } catch (err) {
             console.log("Analyze image failed:", err.message);
             await sendBotMessage(bot, chatid, "Something went wrong. Please try again.", options);
@@ -378,9 +376,9 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
         let results;
         try {
             results = await withTypingAction(bot, chatid, options, async () => {
-                const audioUrl = await resolveFileUrl(bot, args.audio_url);
+                const audioUrl = await resolveFileUrl(bot, args.audio_url, messages);
                 await assertPublicHttpsUrl(audioUrl);
-                const source = isFileRef(args.audio_url)
+                const source = isFileRef(args.audio_url) || isTelegramFileUrl(audioUrl)
                     ? { file: await downloadAsFile(audioUrl, "audio") }
                     : { url: audioUrl };
                 const tr = await groq.audio.transcriptions.create({
@@ -408,41 +406,27 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
         let results;
         try {
             results = await withTypingAction(bot, chatid, options, async () => {
-                const videoUrl = await resolveFileUrl(bot, args.video_url);
-                await assertPublicHttpsUrl(videoUrl);
+                const videoUrl = await resolveFileUrl(bot, args.video_url, messages);
+                const res = await fetchUrlWithRetry(videoUrl, { assertUrl: assertPublicHttpsUrl });
                 const tmpVideoPath = path.join(os.tmpdir(), `${Date.now()}-toolvideo.mp4`);
                 const tmpAudioPath = path.join(os.tmpdir(), `${Date.now()}-toolvideo.mp3`);
-                await new Promise((resolve, reject) => {
-                    const file = fs.createWriteStream(tmpVideoPath);
-                    const req = https.get(videoUrl, (res) => {
-                        if (res.statusCode >= 300 && res.statusCode < 400) {
-                            req.destroy();
-                            reject(new Error("redirects not allowed"));
-                            return;
-                        }
-                        if (res.statusCode !== 200) {
-                            req.destroy();
-                            reject(new Error(`bad status ${res.statusCode}`));
-                            return;
-                        }
-                        res.pipe(file);
-                        file.on("finish", resolve);
-                        file.on("error", reject);
-                    }).on("error", reject);
-                });
-                await new Promise((resolve, reject) => {
-                    ffmpeg(tmpVideoPath).noVideo().audioCodec("libmp3lame").audioBitrate(128).format("mp3").save(tmpAudioPath).on("end", resolve).on("error", reject);
-                });
-                const transcript = await groq.audio.transcriptions.create({
-                    model: transcriptmodel,
-                    file: fs.createReadStream(tmpAudioPath),
-                    language: "en",
-                    response_format: "verbose_json",
-                    timestamp_granularities: ["word", "segment"]
-                });
-                fs.unlink(tmpVideoPath, () => {});
-                fs.unlink(tmpAudioPath, () => {});
-                return transcript.segments || transcript;
+                try {
+                    fs.writeFileSync(tmpVideoPath, Buffer.from(await res.arrayBuffer()));
+                    await new Promise((resolve, reject) => {
+                        ffmpeg(tmpVideoPath).noVideo().audioCodec("libmp3lame").audioBitrate(128).format("mp3").save(tmpAudioPath).on("end", resolve).on("error", reject);
+                    });
+                    const transcript = await groq.audio.transcriptions.create({
+                        model: transcriptmodel,
+                        file: fs.createReadStream(tmpAudioPath),
+                        language: "en",
+                        response_format: "verbose_json",
+                        timestamp_granularities: ["word", "segment"]
+                    });
+                    return transcript.segments || transcript;
+                } finally {
+                    fs.unlink(tmpVideoPath, () => {});
+                    fs.unlink(tmpAudioPath, () => {});
+                }
             });
         } catch (err) {
             console.log("Transcribe video failed:", err.message);

@@ -1,4 +1,6 @@
 import { UNO_BASE_URL, unoImageModel, unoEditImageModel, OPENROUTER_BASE_URL, openrouterImageModel, UNO_KEY, OPENROUTER_KEY } from "../config/image.js";
+import { fetchUrlWithRetry } from "../utils/utils.js";
+import { assertPublicHttpsUrl } from "./geminiservice.js";
 
 async function generateImageWithUno(prompt, signal) {
     const response = await fetch(`${UNO_BASE_URL}/images/generations`, {
@@ -98,8 +100,7 @@ export async function generateImage(prompt, { timeoutMs = 60000 } = {}) {
 }
 
 async function fetchImageAsDataUrl(imageUrl, signal) {
-    const res = await fetch(imageUrl, { signal, redirect: "error" });
-    if (!res.ok) throw new Error(`Failed to fetch source image: ${res.status} ${await res.text().catch(() => "")}`);
+    const res = await fetchUrlWithRetry(imageUrl, { assertUrl: assertPublicHttpsUrl, signal });
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > 8 * 1024 * 1024) throw new Error("Source image too large (>8MB)");
     let ct = res.headers.get("content-type") || "";
@@ -120,9 +121,7 @@ async function fetchImageAsDataUrl(imageUrl, signal) {
     return `data:${ct};base64,${buf.toString("base64")}`;
 }
 
-async function editImageWithProvider(baseUrl, apiKey, providerName, imageUrl, prompt, signal, model) {
-    const imageDataUrl = await fetchImageAsDataUrl(imageUrl, signal);
-
+async function editImageWithProvider(baseUrl, apiKey, providerName, imageDataUrl, prompt, signal, model) {
     const response = await fetch(`${baseUrl}/chat/completions`, {
         method: "POST",
         headers: {
@@ -174,38 +173,39 @@ async function editImageWithProvider(baseUrl, apiKey, providerName, imageUrl, pr
         : image;
 }
 
-function editImageWithUno(imageUrl, prompt, signal, model = unoEditImageModel) {
-    return editImageWithProvider(UNO_BASE_URL, UNO_KEY, "UnoRouter", imageUrl, prompt, signal, model);
+function editImageWithUno(imageDataUrl, prompt, signal, model = unoEditImageModel) {
+    return editImageWithProvider(UNO_BASE_URL, UNO_KEY, "UnoRouter", imageDataUrl, prompt, signal, model);
 }
 
-function editImageWithOpenRouter(imageUrl, prompt, signal, model) {
-    return editImageWithProvider(OPENROUTER_BASE_URL, OPENROUTER_KEY, "OpenRouter", imageUrl, prompt, signal, model);
+function editImageWithOpenRouter(imageDataUrl, prompt, signal, model) {
+    return editImageWithProvider(OPENROUTER_BASE_URL, OPENROUTER_KEY, "OpenRouter", imageDataUrl, prompt, signal, model);
 }
 
 export async function editImage(imageUrl, prompt, { timeoutMs = 60000 } = {}) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
+        const imageDataUrl = await fetchImageAsDataUrl(imageUrl, controller.signal);
         try {
-            return await editImageWithUno(imageUrl, prompt, controller.signal);
+            return await editImageWithUno(imageDataUrl, prompt, controller.signal);
         } catch (unoErr) {
             console.log("UnoRouter image edit failed, falling back to OpenRouter (paid):", unoErr.message.slice(0, 800));
 
             try {
-                return await editImageWithOpenRouter(imageUrl, prompt, controller.signal, openrouterImageModel);
+                return await editImageWithOpenRouter(imageDataUrl, prompt, controller.signal, openrouterImageModel);
             } catch (err) {
                 console.log(`Primary edit model ${openrouterImageModel} failed:`, err.message.slice(0, 800));
                 const isFiltered = err.message === "CONTENT_FILTERED";
                 const fallback = isFiltered ? "black-forest-labs/flux.1-schnell:free" : "google/gemini-2.5-flash-image";
                 console.log(`Trying fallback edit model ${fallback} ${isFiltered ? "(soft filter retry)" : ""}`);
                 try {
-                    return await editImageWithOpenRouter(imageUrl, prompt, controller.signal, fallback);
+                    return await editImageWithOpenRouter(imageDataUrl, prompt, controller.signal, fallback);
                 } catch (fallbackErr) {
                     if (isFiltered && fallbackErr.message !== "CONTENT_FILTERED") throw fallbackErr;
                     if (isFiltered) {
                         const secondFallback = "google/gemini-2.5-flash-image";
                         console.log(`Soft fallback also filtered, trying ${secondFallback}`);
-                        return await editImageWithOpenRouter(imageUrl, prompt, controller.signal, secondFallback);
+                        return await editImageWithOpenRouter(imageDataUrl, prompt, controller.signal, secondFallback);
                     }
                     throw fallbackErr;
                 }
