@@ -43,8 +43,8 @@ const LANGUAGE_KEYBOARD = {
 };
 
 const LANGUAGE_CONFIRMATION = {
-    en: "Language set to English. I will now reply to you in English. You can switch languages anytime using /lang.",
-    my: "ဘာသာစကားကို မြန်မာဘာသာအဖြစ် သတ်မှတ်ပြီးပါပြီ။ နောက်ပိုင်းတွင် မြန်မာဘာသာဖြင့် ပြန်လည်ဖြေကြားပေးပါမည်။ /lang ဖြင့် ဘာသာစကားကို အချိန်မရွေး ပြောင်းလဲနိုင်ပါသည်။"
+    en: "Language set to English. You can switch languages anytime using /lang.",
+    my: "ဘာသာစကားကို မြန်မာဘာသာအဖြစ် သတ်မှတ်ပြီးပါပြီ။ /lang ဖြင့် ဘာသာစကားကို အချိန်မရွေး ပြောင်းလဲနိုင်ပါသည်။"
 };
 
 function parseLanguageChoice(text) {
