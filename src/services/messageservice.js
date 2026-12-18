@@ -388,7 +388,12 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
                     return await analyzeImage(systempromptforimage, resolvedUrl, args.prompt || "");
                 } catch (err) {
                     if (err.code === "NOT_AN_IMAGE" && !isTelegramFileUrl(resolvedUrl)) {
-                        return webScrape(resolvedUrl);
+                        const scraped = await webScrape(resolvedUrl);
+                        if (scraped?.metadata?.imageUrl) {
+                            const analysis = await analyzeImage(systempromptforimage, scraped.metadata.imageUrl, args.prompt || "");
+                            return `${analysis}\n\nPage title: ${scraped.metadata.title || ""}\nSource: ${scraped.url}`;
+                        }
+                        return scraped;
                     }
                     throw err;
                 }

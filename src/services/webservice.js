@@ -109,6 +109,18 @@ export async function webSearch(query) {
     return results;
 }
 
+function extractOgImage(html, baseUrl) {
+    const match = html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']/i)
+        || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i);
+    if (!match?.[1]) return null;
+    try {
+        const resolved = new URL(match[1], baseUrl).toString();
+        return resolved.startsWith("https://") ? resolved : null;
+    } catch {
+        return null;
+    }
+}
+
 export async function webScrape(url, { onlyMainContent = true, formats = ["markdown"] } = {}) {
     const mainOnly = onlyMainContent !== false && onlyMainContent !== "false";
     const formatList = Array.isArray(formats) ? formats : [String(formats || "markdown")];
@@ -119,12 +131,14 @@ export async function webScrape(url, { onlyMainContent = true, formats = ["markd
     if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
     const html = await res.text();
     const title = extractTitle(html);
+    const finalUrl = res.url || url;
+    const ogImage = extractOgImage(html, finalUrl);
     const raw = formatList.includes("markdown") ? htmlToMarkdown(html, mainOnly) : html;
     const truncated = raw.length > 15000 ? raw.slice(0, 15000) + "\n\n[truncated - content too long]" : raw;
     return {
-        url: res.url || url,
+        url: finalUrl,
         content: truncated,
-        metadata: { title, sourceURL: res.url || url },
+        metadata: { title, sourceURL: finalUrl, ...(ogImage ? { imageUrl: ogImage } : {}) },
         truncated: raw.length > 15000
     };
 }
