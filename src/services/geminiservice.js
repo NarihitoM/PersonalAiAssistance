@@ -47,24 +47,33 @@ export async function assertPublicHttpsUrl(rawUrl) {
     }
 }
 
+function detectImageMimeFromBuffer(buffer) {
+    if (buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) return "image/png";
+    if (buffer.length >= 2 && buffer[0] === 0xFF && buffer[1] === 0xD8) return "image/jpeg";
+    if (buffer.length >= 3 && buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) return "image/gif";
+    if (buffer.length >= 12 && buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50) return "image/webp";
+    return "";
+}
+
 export async function analyzeImage(systemPrompt, imageUrl, captionText = "", knownMimeType = "") {
     const imageResponse = await fetchUrlWithRetry(imageUrl, { assertUrl: assertPublicHttpsUrl });
     const buffer = Buffer.from(await imageResponse.arrayBuffer());
-    let mimeType = knownMimeType || imageResponse.headers.get("content-type") || "";
-    if (!mimeType || mimeType === "application/octet-stream" || !mimeType.startsWith("image/")) {
-        if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) mimeType = "image/png";
-        else if (buffer[0] === 0xFF && buffer[1] === 0xD8) mimeType = "image/jpeg";
-        else if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) mimeType = "image/gif";
-        else if (buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50) mimeType = "image/webp";
-        else {
-            const lower = imageUrl.toLowerCase().split("?")[0];
-            if (lower.endsWith(".png")) mimeType = "image/png";
-            else if (lower.endsWith(".webp")) mimeType = "image/webp";
-            else if (lower.endsWith(".gif")) mimeType = "image/gif";
-            else mimeType = "image/jpeg";
-        }
+    const headerType = (imageResponse.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const magicType = detectImageMimeFromBuffer(buffer);
+
+    let mimeType = knownMimeType || magicType || headerType;
+    if (!mimeType || mimeType === "application/octet-stream") {
+        const lower = imageUrl.toLowerCase().split("?")[0];
+        if (lower.endsWith(".png")) mimeType = "image/png";
+        else if (lower.endsWith(".webp")) mimeType = "image/webp";
+        else if (lower.endsWith(".gif")) mimeType = "image/gif";
+        else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) mimeType = "image/jpeg";
     }
-    mimeType = mimeType.split(";")[0].trim();
+    if (!mimeType || !mimeType.startsWith("image/") || mimeType === "image/svg+xml") {
+        const err = new Error(`URL did not return a supported image (content-type: ${headerType || "unknown"})`);
+        err.code = "NOT_AN_IMAGE";
+        throw err;
+    }
 
     return analyzeImageBuffer(systemPrompt, buffer, captionText, mimeType);
 }

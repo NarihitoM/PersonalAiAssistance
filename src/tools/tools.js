@@ -100,8 +100,7 @@ export const tools = [
             parameters: {
                 type: "object",
                 properties: {
-                    url: { type: "string", description: "The URL to scrape and extract content from" },
-                    formats: { type: "array", items: { type: "string", enum: ["markdown", "html", "rawHtml", "links", "summary"] }, description: "Content formats to return, default markdown" }
+                    url: { type: "string", description: "The URL to scrape and extract content from" }
                 },
                 required: ["url"]
             }

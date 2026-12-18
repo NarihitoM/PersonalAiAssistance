@@ -382,7 +382,17 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
     if (toolCall.function.name === "analyze_image") {
         let results;
         try {
-            results = await withTypingAction(bot, chatid, options, async () => analyzeImage(systempromptforimage, await resolveFileUrl(bot, args.image_url, messages), args.prompt || ""));
+            results = await withTypingAction(bot, chatid, options, async () => {
+                const resolvedUrl = await resolveFileUrl(bot, args.image_url, messages);
+                try {
+                    return await analyzeImage(systempromptforimage, resolvedUrl, args.prompt || "");
+                } catch (err) {
+                    if (err.code === "NOT_AN_IMAGE" && !isTelegramFileUrl(resolvedUrl)) {
+                        return webScrape(resolvedUrl);
+                    }
+                    throw err;
+                }
+            });
         } catch (err) {
             console.log("Analyze image failed:", err.message);
             await sendBotMessage(bot, chatid, "Something went wrong. Please try again.", options);
