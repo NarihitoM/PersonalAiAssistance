@@ -2,7 +2,8 @@ import mongoose from "mongoose";
 
 const UserSession = await mongoose.Schema({
     userid: { type: String, required: true, unique: true },
-    session: { type: String, default: "chat" }
+    session: { type: String, default: "chat" },
+    language: { type: String, enum: ["en", "my"], default: null }
 });
 
 export default mongoose.model("UserSession", UserSession);

@@ -246,7 +246,7 @@ function getSenderInfo(msg) {
     return { isOwner, senderName };
 }
 
-async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt, senderInfo) {
+async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt, senderInfo, language = "en") {
     const setFields = {
         ...(lastFile ? { lastFile } : {}),
         ...(lastImage ? { lastImage } : {})
@@ -277,7 +277,8 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
             content: getSystemPrompt({
                 ...senderInfo,
                 lastImage: historymessage?.lastImage,
-                recentImages: historymessage?.recentImages
+                recentImages: historymessage?.recentImages,
+                language
             })
         },
         ...historymessage.messages.slice(-HISTORY_MESSAGE_LIMIT).map((element) => ({
@@ -321,7 +322,7 @@ function buildOptions(msg, businessConnectionId) {
     return options;
 }
 
-export const message = (bot) => async (msg, businessConnectionId, attempt = 1) => {
+export const message = (bot) => async (msg, businessConnectionId, attempt = 1, language = "en") => {
     const chatid = msg.chat.id;
     console.log(msg);
     const options = buildOptions(msg, businessConnectionId);
@@ -333,13 +334,13 @@ export const message = (bot) => async (msg, businessConnectionId, attempt = 1) =
             await sendBotMessage(bot, chatid, item.reject, options);
             return;
         }
-        await askAI(bot, chatid, options, item.content, item.lastFile, item.lastImage, attempt, getSenderInfo(msg));
+        await askAI(bot, chatid, options, item.content, item.lastFile, item.lastImage, attempt, getSenderInfo(msg), language);
     } catch (err) {
-        await handleFailure(bot, chatid, options, err, attempt, () => message(bot)(msg, businessConnectionId, attempt + 1));
+        await handleFailure(bot, chatid, options, err, attempt, () => message(bot)(msg, businessConnectionId, attempt + 1, language));
     }
 };
 
-export const messageBatch = (bot) => async (msgs, businessConnectionId, attempt = 1) => {
+export const messageBatch = (bot) => async (msgs, businessConnectionId, attempt = 1, language = "en") => {
     const chatid = msgs[0].chat.id;
     console.log(`Album of ${msgs.length} items`, msgs.map(m => m.message_id));
     const options = buildOptions(msgs[0], businessConnectionId);
@@ -365,8 +366,8 @@ export const messageBatch = (bot) => async (msgs, businessConnectionId, attempt 
         if (!parts.length) return;
 
         const content = `The user sent ${msgs.length} items together in one album. Consider all of them together and reply once.\n\n${parts.join("\n\n")}`;
-        await askAI(bot, chatid, options, content, lastFile, lastImage, attempt, getSenderInfo(msgs[0]));
+        await askAI(bot, chatid, options, content, lastFile, lastImage, attempt, getSenderInfo(msgs[0]), language);
     } catch (err) {
-        await handleFailure(bot, chatid, options, err, attempt, () => messageBatch(bot)(msgs, businessConnectionId, attempt + 1));
+        await handleFailure(bot, chatid, options, err, attempt, () => messageBatch(bot)(msgs, businessConnectionId, attempt + 1, language));
     }
 };

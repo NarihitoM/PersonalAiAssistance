@@ -35,11 +35,74 @@ function toReactionMessage(reaction) {
     };
 }
 
+const LANGUAGE_KEYBOARD = {
+    inline_keyboard: [[
+        { text: "English", callback_data: "lang:en" },
+        { text: "မြန်မာ (Myanmar)", callback_data: "lang:my" }
+    ]]
+};
+
+const LANGUAGE_CONFIRMATION = {
+    en: "Language set to English. I will now reply to you in English. You can switch languages anytime using /lang.",
+    my: "ဘာသာစကားကို မြန်မာဘာသာအဖြစ် သတ်မှတ်ပြီးပါပြီ။ နောက်ပိုင်းတွင် မြန်မာဘာသာဖြင့် ပြန်လည်ဖြေကြားပေးပါမည်။ /lang ဖြင့် ဘာသာစကားကို အချိန်မရွေး ပြောင်းလဲနိုင်ပါသည်။"
+};
+
+function parseLanguageChoice(text) {
+    const cleaned = String(text || "").trim().toLowerCase();
+    if (["en", "eng", "english"].includes(cleaned)) return "en";
+    if (["my", "mm", "myanmar", "burmese", "မြန်မာ", "မြန်မာဘာသာ"].includes(cleaned)) return "my";
+    return null;
+}
+
+async function sendLanguagePicker(bot, chatid, businessConnectionId, isWelcome = false) {
+    const prompt = isWelcome
+        ? "Hello! This is Narihito's Personal AI Assistant.\nPlease choose the language you want to interact in:\n\nမင်္ဂလာပါ။ Narihito ၏ Personal AI Assistant ဖြစ်ပါသည်။\nစကားပြောလိုသော ဘာသာစကားကို ရွေးချယ်ပေးပါ။"
+        : "Please choose your preferred language:\n\nစကားပြောလိုသော ဘာသာစကားကို ရွေးချယ်ပေးပါ။";
+    const options = {
+        ...(businessConnectionId ? { business_connection_id: businessConnectionId } : {}),
+        reply_markup: LANGUAGE_KEYBOARD
+    };
+    return bot.sendMessage(chatid, prompt, options);
+}
+
+async function setUserLanguage(bot, chatid, lang, businessConnectionId) {
+    await usersession.findOneAndUpdate(
+        { userid: String(chatid) },
+        { $set: { session: "chat", language: lang } },
+        { upsert: true, new: true }
+    );
+    const options = businessConnectionId ? { business_connection_id: businessConnectionId } : {};
+    await bot.sendMessage(chatid, LANGUAGE_CONFIRMATION[lang], options);
+}
+
 export default async function handler(req, res) {
     if (req.method !== "POST") return res.status(200).send("Bot running ✅");
 
     if (!botInstance) botInstance = await createbot(token);
     const bot = botInstance;
+
+    const cq = req.body.callback_query;
+    if (cq) {
+        const data = String(cq.data || "");
+        if (data === "lang:en" || data === "lang:my") {
+            const lang = data.split(":")[1];
+            const chatid = cq.message?.chat?.id || cq.from?.id;
+            const businessConnectionId = cq.message?.business_connection_id;
+            try { await bot.answerCallbackQuery(cq.id); } catch {}
+            if (cq.message?.chat?.id && cq.message?.message_id) {
+                try {
+                    await bot.editMessageReplyMarkup(
+                        { inline_keyboard: [] },
+                        { chat_id: cq.message.chat.id, message_id: cq.message.message_id }
+                    );
+                } catch {}
+            }
+            if (chatid) await setUserLanguage(bot, chatid, lang, businessConnectionId);
+        } else {
+            try { await bot.answerCallbackQuery(cq.id); } catch {}
+        }
+        return res.status(200).send("OK");
+    }
 
     const msg = req.body.message || req.body.business_message || toEditedMessage(req.body) || toReactionMessage(req.body.message_reaction);
 
@@ -75,9 +138,19 @@ export default async function handler(req, res) {
             return await bot.sendMessage(targetId, text, options);
         };
 
-        const command = msg.text?.split(/[\s@]/)[0];
+        const parts = (msg.text || "").trim().split(/\s+/);
+        const command = parts[0]?.split("@")[0]?.toLowerCase();
         if (command === "/start") {
-            await sendReply(chatid, "Hello! This is Narihito's Personal AI Assistant. You can start messaging.");
+            await sendLanguagePicker(bot, chatid, businessConnectionId, true);
+            return res.status(200).send("OK");
+        }
+        if (command === "/lang" || command === "/language") {
+            const directLang = parseLanguageChoice(parts[1]);
+            if (directLang) {
+                await setUserLanguage(bot, chatid, directLang, businessConnectionId);
+            } else {
+                await sendLanguagePicker(bot, chatid, businessConnectionId, false);
+            }
             return res.status(200).send("OK");
         }
         if (command === "/owner") {
@@ -85,14 +158,13 @@ export default async function handler(req, res) {
             return res.status(200).send("OK");
         }
 
-
         let session;
         try {
-            session = await usersession.findOne({ userid: chatid });
+            session = await usersession.findOne({ userid: String(chatid) });
             if (!session) {
                 session = await usersession.findOneAndUpdate(
-                    { userid: chatid },
-                    { $set: { session: "chat" } },
+                    { userid: String(chatid) },
+                    { $setOnInsert: { session: "chat", language: null } },
                     { upsert: true, new: true }
                 );
             }
@@ -101,15 +173,25 @@ export default async function handler(req, res) {
             return res.status(200).send("OK");
         }
 
+        if (!session.language) {
+            const textLang = parseLanguageChoice(msg.text);
+            if (textLang) {
+                await setUserLanguage(bot, chatid, textLang, businessConnectionId);
+            } else {
+                await sendLanguagePicker(bot, chatid, businessConnectionId, true);
+            }
+            return res.status(200).send("OK");
+        }
+
         if (session.session === "chat") {
             try {
                 if (msg.media_group_id) {
                     const album = await collectAlbum(msg);
                     if (!album) return res.status(200).send("OK");
-                    if (album.length > 1) await messageBatch(bot)(album, businessConnectionId);
-                    else await message(bot)(album[0], businessConnectionId);
+                    if (album.length > 1) await messageBatch(bot)(album, businessConnectionId, 1, session.language);
+                    else await message(bot)(album[0], businessConnectionId, 1, session.language);
                 } else {
-                    await message(bot)(msg, businessConnectionId);
+                    await message(bot)(msg, businessConnectionId, 1, session.language);
                 }
             } catch (err) {
                 console.error("message handler failed:", err);
