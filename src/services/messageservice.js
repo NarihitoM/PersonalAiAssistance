@@ -1,4 +1,5 @@
-import { groq, modelaudio, transcriptmodel, chatCompletion } from "./aiservice.js";
+import { groq, transcriptmodel, chatCompletion } from "./aiservice.js";
+import { synthesizeSpeech } from "./ttsservice.js";
 import { webSearch, webScrape, webCrawl, webMap, youtubeSearch, youtubeTranscript } from "./webservice.js";
 import { generateImage, editImage } from "./imageservice.js";
 import { analyzeImage, assertPublicHttpsUrl } from "./geminiservice.js";
@@ -28,7 +29,7 @@ async function downloadAsFile(url, baseName) {
 
 
 
-export async function handleAIResponse(bot, chatid, options, response, messages, depth = 0) {
+export async function handleAIResponse(bot, chatid, options, response, messages, depth = 0, language = "en") {
     if (depth > MAX_TOOL_DEPTH) {
         console.log(`handleAIResponse max depth ${MAX_TOOL_DEPTH} reached, stopping`);
         return;
@@ -76,25 +77,31 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
     if (toolCall.function.name === "create_voice") {
         const cleanCaption = String(args.message || "").replace(/\[[^\]]*\]/g, "").replace(/\s{2,}/g, " ").trim();
-        const speech = await withChatAction(bot, chatid, "upload_voice", options, () => groq.audio.speech.create({
-            model: modelaudio,
-            voice: "hannah",
-            input: args.audiocontent,
-            response_format: "wav"
-        }));
+        const audioTitle = String(args.audioname || "voice").trim() || "voice";
+        const safeFileBase = audioTitle.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 50) || "voice";
 
-        const buffer = Buffer.from(await speech.arrayBuffer());
+        try {
+            const buffer = await withChatAction(bot, chatid, "upload_voice", options, () =>
+                synthesizeSpeech(args.audiocontent, { language })
+            );
 
-        await bot.sendAudio(chatid, buffer, {
-            ...options,
-            caption: cleanCaption,
-            title: args.audioname,
-            performer: "Narihito Assistant"
-        });
+            await bot.sendAudio(chatid, buffer, {
+                ...options,
+                caption: cleanCaption,
+                title: audioTitle,
+                performer: "Narihito Assistant"
+            }, {
+                filename: `${safeFileBase}.mp3`,
+                contentType: "audio/mpeg"
+            });
 
-        await userquery.findOneAndUpdate({ userid: chatid }, {
-            $push: { messages: { role: "assistant", content: cleanCaption } }
-        }, { upsert: true });
+            await userquery.findOneAndUpdate({ userid: chatid }, {
+                $push: { messages: { role: "assistant", content: cleanCaption || args.audiocontent } }
+            }, { upsert: true });
+        } catch (err) {
+            console.log("Voice generation failed:", err.message);
+            await sendBotMessage(bot, chatid, "Something went wrong. Please try again.", options);
+        }
 
         return;
     }
@@ -209,7 +216,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             ]
         }));
 
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "web_scrape") {
@@ -232,7 +239,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             ]
         }));
 
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "web_crawl") {
@@ -255,7 +262,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             ]
         }));
 
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "web_map") {
@@ -278,7 +285,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             ]
         }));
 
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "create_poll") {
@@ -359,7 +366,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             tool_choice: "auto",
             messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify(results) }]
         }));
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "youtube_transcript") {
@@ -376,7 +383,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             tool_choice: "auto",
             messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify(results) }]
         }));
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "analyze_image") {
@@ -408,7 +415,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             tool_choice: "auto",
             messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ analysis: results, image_url: args.image_url }) }]
         }));
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "transcribe_audio") {
@@ -438,7 +445,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             tool_choice: "auto",
             messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ transcript: results, audio_url: args.audio_url }) }]
         }));
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "transcribe_video") {
@@ -477,7 +484,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             tool_choice: "auto",
             messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ transcript: results, video_url: args.video_url, caption: args.caption || "" }) }]
         }));
-        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1);
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
     }
 
     if (toolCall.function.name === "edit_file") {

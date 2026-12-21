@@ -293,7 +293,7 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
         messages
     }));
 
-    await handleAIResponse(bot, chatid, options, response, messages);
+    await handleAIResponse(bot, chatid, options, response, messages, 0, language);
 }
 
 async function handleFailure(bot, chatid, options, err, attempt, retry) {

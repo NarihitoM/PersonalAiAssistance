@@ -35,13 +35,13 @@ export const tools = [
         type: "function",
         function: {
             name: "create_voice",
-            description: "Generate a spoken voice message for the user",
+            description: "Generate a natural neutral spoken voice message for the user using Neural TTS (supports Myanmar and English)",
             parameters: {
                 type: "object",
                 properties: {
-                    message: { type: "string", description: "Plain caption to show with audio, MUST NOT contain any [bracket] tones - keep it natural" },
-                    audioname: { type: "string" },
-                    audiocontent: { type: "string", description: "Speech content, MUST start with a tone like [friendly] or [cheerful] then the sentence, e.g. '[friendly] Hello there!'" }
+                    message: { type: "string", description: "Clean readable caption to show with the audio (normal English/Burmese spelling, no [bracket] tags)" },
+                    audioname: { type: "string", description: "Short title for the audio clip" },
+                    audiocontent: { type: "string", description: "Plain neutral spoken script with NO [bracket] tags or markdown. When speaking in Myanmar, write English tech terms, acronyms, and brand names using Burmese phonetic pronunciation (e.g. API -> အေပီအိုင်, AI -> အေအိုင်, React -> ရီအက်, Next.js -> နက်စ်ဂျေအက်စ်, Python -> ပိုင်သွန်, Server -> ဆာဗာ, Database -> ဒေတာဘေ့စ်) so the Myanmar neural voice pronounces them naturally." }
                 },
                 required: ["message", "audioname", "audiocontent"]
             }
