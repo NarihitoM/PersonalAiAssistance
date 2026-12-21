@@ -2,6 +2,7 @@ import { configDotenv } from "dotenv";
 import { createbot } from "../src/config/botconfig.js";
 import { message, messageBatch } from "../src/controllers/messagecontroller.js";
 import usersession from "../src/models/usersession.js";
+import userquery from "../src/models/userquery.js";
 import processedMessage from "../src/models/processedMessage.js";
 import { markOwnerActive, isOwnerActive, collectAlbum } from "../src/services/rediscache.js";
 
@@ -80,6 +81,11 @@ async function setUserLanguage(bot, chatid, lang, businessConnectionId) {
         { userid: String(chatid) },
         { $set: { session: "chat", language: lang } },
         { upsert: true, new: true }
+    );
+    await userquery.findOneAndUpdate(
+        { userid: chatid },
+        { $push: { messages: { role: "assistant", content: LANGUAGE_CONFIRMATION[lang] } } },
+        { upsert: true }
     );
     const options = businessConnectionId ? { business_connection_id: businessConnectionId } : {};
     await bot.sendMessage(chatid, LANGUAGE_CONFIRMATION[lang], options);

@@ -246,6 +246,13 @@ function getSenderInfo(msg) {
     return { isOwner, senderName };
 }
 
+const LANGUAGE_DIRECTIVES = {
+    en: "[IMPORTANT: Reply ONLY in English. Ignore the language of earlier messages.]",
+    my: "[IMPORTANT: Reply ONLY in Myanmar (Burmese) script. Ignore the language of earlier messages.]",
+    ja: "[IMPORTANT: Reply ONLY in Japanese (日本語). Ignore the language of earlier messages.]",
+    th: "[IMPORTANT: Reply ONLY in Thai (ภาษาไทย). Ignore the language of earlier messages.]"
+};
+
 async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt, senderInfo, language = "en") {
     const setFields = {
         ...(lastFile ? { lastFile } : {}),
@@ -271,6 +278,19 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
 
     const historymessage = await userquery.findOne({ userid: chatid });
 
+    const recentMessages = historymessage.messages.slice(-HISTORY_MESSAGE_LIMIT).map((element) => ({
+        role: element.role,
+        content: element.content
+    }));
+    const lastUserIdx = recentMessages.findLastIndex(m => m.role === "user");
+    const langDirective = LANGUAGE_DIRECTIVES[language] || LANGUAGE_DIRECTIVES.en;
+    if (lastUserIdx !== -1) {
+        recentMessages[lastUserIdx] = {
+            ...recentMessages[lastUserIdx],
+            content: `${recentMessages[lastUserIdx].content}\n\n${langDirective}`
+        };
+    }
+
     const messages = [
         {
             role: "system",
@@ -281,10 +301,7 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
                 language
             })
         },
-        ...historymessage.messages.slice(-HISTORY_MESSAGE_LIMIT).map((element) => ({
-            role: element.role,
-            content: element.content
-        }))
+        ...recentMessages
     ];
 
     const response = await withTypingAction(bot, chatid, options, () => chatCompletion({
