@@ -35,7 +35,7 @@ export const tools = [
         type: "function",
         function: {
             name: "create_voice",
-            description: "Generate a natural neutral spoken voice message for the user using Neural TTS (supports Myanmar and English)",
+            description: "Generate a natural neutral spoken voice message for the user using Neural TTS (supports English, Myanmar, Japanese, and Thai)",
             parameters: {
                 type: "object",
                 properties: {

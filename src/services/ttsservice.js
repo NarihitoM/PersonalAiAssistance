@@ -10,6 +10,15 @@ const OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
 
 export const MYANMAR_VOICE = "my-MM-ThihaNeural";
 export const ENGLISH_VOICE = "en-US-AndrewNeural";
+export const JAPANESE_VOICE = "ja-JP-KeitaNeural";
+export const THAI_VOICE = "th-TH-NiwatNeural";
+
+const LANGUAGE_VOICE_MAP = {
+    en: ENGLISH_VOICE,
+    my: MYANMAR_VOICE,
+    ja: JAPANESE_VOICE,
+    th: THAI_VOICE
+};
 
 const WIN_EPOCH = 11644473600;
 
@@ -520,10 +529,19 @@ function applyMyanmarPhonetics(text) {
 export function selectNeuralVoice(text, language = "en") {
     const str = String(text || "");
     const myanmarCount = (str.match(/[\u1000-\u109F]/g) || []).length;
+    const thaiCount = (str.match(/[\u0E00-\u0E7F]/g) || []).length;
+    const japaneseCount = (str.match(/[\u3040-\u30FF]/g) || []).length;
     const latinCount = (str.match(/[A-Za-z]/g) || []).length;
-    if (myanmarCount > 0 && myanmarCount >= latinCount) return MYANMAR_VOICE;
-    if (latinCount > 0 && latinCount > myanmarCount * 2) return ENGLISH_VOICE;
-    return language === "my" ? MYANMAR_VOICE : ENGLISH_VOICE;
+
+    const counts = [
+        [MYANMAR_VOICE, myanmarCount],
+        [THAI_VOICE, thaiCount],
+        [JAPANESE_VOICE, japaneseCount]
+    ].sort((a, b) => b[1] - a[1]);
+
+    if (counts[0][1] > 0 && counts[0][1] >= latinCount) return counts[0][0];
+    if (latinCount > 0 && latinCount > counts[0][1] * 2) return ENGLISH_VOICE;
+    return LANGUAGE_VOICE_MAP[language] || ENGLISH_VOICE;
 }
 
 export async function synthesizeSpeech(text, { language = "en", voice, timeoutMs = 25000 } = {}) {

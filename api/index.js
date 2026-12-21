@@ -36,28 +36,38 @@ function toReactionMessage(reaction) {
 }
 
 const LANGUAGE_KEYBOARD = {
-    inline_keyboard: [[
-        { text: "English", callback_data: "lang:en" },
-        { text: "မြန်မာ (Myanmar)", callback_data: "lang:my" }
-    ]]
+    inline_keyboard: [
+        [
+            { text: "English", callback_data: "lang:en" },
+            { text: "မြန်မာ (Myanmar)", callback_data: "lang:my" }
+        ],
+        [
+            { text: "日本語 (Japanese)", callback_data: "lang:ja" },
+            { text: "ไทย (Thai)", callback_data: "lang:th" }
+        ]
+    ]
 };
 
 const LANGUAGE_CONFIRMATION = {
     en: "Language set to English. You can switch languages anytime using /lang.",
-    my: "ဘာသာစကားကို မြန်မာဘာသာအဖြစ် သတ်မှတ်ပြီးပါပြီ။ /lang ဖြင့် ဘာသာစကားကို အချိန်မရွေး ပြောင်းလဲနိုင်ပါသည်။"
+    my: "ဘာသာစကားကို မြန်မာဘာသာအဖြစ် သတ်မှတ်ပြီးပါပြီ။ /lang ဖြင့် ဘာသာစကားကို အချိန်မရွေး ပြောင်းလဲနိုင်ပါသည်။",
+    ja: "言語を日本語に設定しました。/lang でいつでも言語を変更できます。",
+    th: "ตั้งค่าภาษาเป็นภาษาไทยแล้ว คุณสามารถเปลี่ยนภาษาได้ทุกเมื่อด้วย /lang"
 };
 
 function parseLanguageChoice(text) {
     const cleaned = String(text || "").trim().toLowerCase();
     if (["en", "eng", "english"].includes(cleaned)) return "en";
     if (["my", "mm", "myanmar", "burmese", "မြန်မာ", "မြန်မာဘာသာ"].includes(cleaned)) return "my";
+    if (["ja", "jp", "jpn", "japan", "japanese", "日本語", "にほんご"].includes(cleaned)) return "ja";
+    if (["th", "tha", "thai", "ไทย", "ภาษาไทย"].includes(cleaned)) return "th";
     return null;
 }
 
 async function sendLanguagePicker(bot, chatid, businessConnectionId, isWelcome = false) {
     const prompt = isWelcome
-        ? "Hello! This is Narihito's Personal AI Assistant.\nPlease choose the language you want to interact in:\n\nမင်္ဂလာပါ။ Narihito ၏ Personal AI Assistant ဖြစ်ပါသည်။\nစကားပြောလိုသော ဘာသာစကားကို ရွေးချယ်ပေးပါ။"
-        : "Please choose your preferred language:\n\nစကားပြောလိုသော ဘာသာစကားကို ရွေးချယ်ပေးပါ။";
+        ? "Hello! This is Narihito's Personal AI Assistant.\nPlease choose your preferred language:\n\nစကားပြောလိုသော ဘာသာစကားကို ရွေးချယ်ပေးပါ။\n言語を選択してください。\nกรุณาเลือกภาษาที่ต้องการใช้งาน:"
+        : "Please choose your preferred language:\n\nဘာသာစကားကို ရွေးချယ်ပေးပါ။\n言語を選択してください。\nกรุณาเลือกภาษา:";
     const options = {
         ...(businessConnectionId ? { business_connection_id: businessConnectionId } : {}),
         reply_markup: LANGUAGE_KEYBOARD
@@ -84,8 +94,8 @@ export default async function handler(req, res) {
     const cq = req.body.callback_query;
     if (cq) {
         const data = String(cq.data || "");
-        if (data === "lang:en" || data === "lang:my") {
-            const lang = data.split(":")[1];
+        const lang = data.startsWith("lang:") ? data.slice(5) : "";
+        if (LANGUAGE_CONFIRMATION[lang]) {
             const chatid = cq.message?.chat?.id || cq.from?.id;
             const businessConnectionId = cq.message?.business_connection_id;
             try { await bot.answerCallbackQuery(cq.id); } catch {}
