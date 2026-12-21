@@ -389,8 +389,9 @@ function synthesizeOnce(text, voice, timeoutMs) {
                             }
                         }
                     });
+                const xmlLang = voice.slice(0, 5);
                 const ssml =
-                    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
+                    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${xmlLang}'>` +
                     `<voice name='${voice}'>` +
                     `<prosody pitch='+0Hz' rate='+0%' volume='+0%'>${escapeXml(text)}</prosody>` +
                     `</voice></speak>`;
@@ -461,13 +462,72 @@ function synthesizeOnce(text, voice, timeoutMs) {
     });
 }
 
+const EN_TO_MY_PHONETICS = [
+    [/\bNext\.js\b/gi, "နက်စ်ဂျေအက်စ်"],
+    [/\bNode\.js\b/gi, "နုတ်ဂျေအက်စ်"],
+    [/\bVue\.js\b/gi, "ဗျူးဂျေအက်စ်"],
+    [/\bJavaScript\b/gi, "ဂျာဗားစခရစ်"],
+    [/\bTypeScript\b/gi, "တိုက်ပ်စခရစ်"],
+    [/\bNarihito\b/gi, "နာရီဟီတို"],
+    [/\bTelegram\b/gi, "တယ်လီဂရမ်"],
+    [/\bYouTube\b/gi, "ယူကျု"],
+    [/\bFacebook\b/gi, "ဖေ့စ်ဘွတ်"],
+    [/\bGitHub\b/gi, "ဂစ်ဟပ်"],
+    [/\bGoogle\b/gi, "ဂူဂယ်"],
+    [/\bMongoDB\b/gi, "မွန်ဂိုဒီဘီ"],
+    [/\bPostgreSQL\b/gi, "ပို့စ်ဂရက်အက်စ်ကျူအယ်"],
+    [/\bDatabase\b/gi, "ဒေတာဘေ့စ်"],
+    [/\bPython\b/gi, "ပိုင်သွန်"],
+    [/\bReact\b/gi, "ရီအက်"],
+    [/\bDocker\b/gi, "ဒေါ့ကာ"],
+    [/\bServer\b/gi, "ဆာဗာ"],
+    [/\bCloud\b/gi, "ကလောက်ဒ်"],
+    [/\bWebsite\b/gi, "ဝက်ဘ်ဆိုက်"],
+    [/\bAssistant\b/gi, "အကူအညီပေးသူ"],
+    [/\bVideo\b/gi, "ဗီဒီယို"],
+    [/\bAudio\b/gi, "အော်ဒီယို"],
+    [/\bPhoto\b/gi, "ဖိုတို"],
+    [/\bImage\b/gi, "အီးမေ့ဂျ်"],
+    [/\bFile\b/gi, "ဖိုင်"],
+    [/\bLink\b/gi, "လင့်ခ်"],
+    [/\bCode\b/gi, "ကုဒ်"],
+    [/\bError\b/gi, "အဲရာ"],
+    [/\bHello\b/gi, "ဟယ်လို"],
+    [/\bOkay\b/gi, "အိုကေ"],
+    [/\bOK\b/g, "အိုကေ"],
+    [/\bSorry\b/gi, "ဆောရီး"],
+    [/\bThanks\b/gi, "ကျေးဇူးပါ"],
+    [/\bPDF\b/gi, "ပီဒီအက်ဖ်"],
+    [/\bCSV\b/gi, "စီအက်စ်ဗီ"],
+    [/\bJSON\b/gi, "ဂျေဆန်"],
+    [/\bHTML\b/gi, "အိတ်ချ်တီအမ်အယ်"],
+    [/\bCSS\b/gi, "စီအက်စ်အက်စ်"],
+    [/\bSQL\b/gi, "အက်စ်ကျူအယ်"],
+    [/\bYAML\b/gi, "ယမ်မယ်"],
+    [/\bURL\b/gi, "ယူအာအယ်"],
+    [/\bAPI\b/gi, "အေပီအိုင်"],
+    [/\bAI\b/gi, "အေအိုင်"]
+];
+
+function applyMyanmarPhonetics(text) {
+    let out = text;
+    for (const [pattern, replacement] of EN_TO_MY_PHONETICS) {
+        out = out.replace(pattern, replacement);
+    }
+    return out;
+}
+
 export function selectNeuralVoice(text, language = "en") {
-    if (/[\u1000-\u109F]/.test(String(text || ""))) return MYANMAR_VOICE;
+    const str = String(text || "");
+    const myanmarCount = (str.match(/[\u1000-\u109F]/g) || []).length;
+    const latinCount = (str.match(/[A-Za-z]/g) || []).length;
+    if (myanmarCount > 0 && myanmarCount >= latinCount) return MYANMAR_VOICE;
+    if (latinCount > 0 && latinCount > myanmarCount * 2) return ENGLISH_VOICE;
     return language === "my" ? MYANMAR_VOICE : ENGLISH_VOICE;
 }
 
 export async function synthesizeSpeech(text, { language = "en", voice, timeoutMs = 25000 } = {}) {
-    const cleanText = String(text || "")
+    let cleanText = String(text || "")
         .replace(/\[[^\]]*\]/g, "")
         .replace(/[*_`#]/g, "")
         .replace(/\s{2,}/g, " ")
@@ -475,6 +535,9 @@ export async function synthesizeSpeech(text, { language = "en", voice, timeoutMs
     if (!cleanText) throw new Error("Empty speech text");
 
     const chosenVoice = voice || selectNeuralVoice(cleanText, language);
+    if (chosenVoice === MYANMAR_VOICE) {
+        cleanText = applyMyanmarPhonetics(cleanText);
+    }
 
     for (let attempt = 1; attempt <= 2; attempt++) {
         try {

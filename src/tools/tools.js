@@ -41,7 +41,7 @@ export const tools = [
                 properties: {
                     message: { type: "string", description: "Clean readable caption to show with the audio (normal English/Burmese spelling, no [bracket] tags)" },
                     audioname: { type: "string", description: "Short title for the audio clip" },
-                    audiocontent: { type: "string", description: "Plain neutral spoken script with NO [bracket] tags or markdown. When speaking in Myanmar, write English tech terms, acronyms, and brand names using Burmese phonetic pronunciation (e.g. API -> အေပီအိုင်, AI -> အေအိုင်, React -> ရီအက်, Next.js -> နက်စ်ဂျေအက်စ်, Python -> ပိုင်သွန်, Server -> ဆာဗာ, Database -> ဒေတာဘေ့စ်) so the Myanmar neural voice pronounces them naturally." }
+                    audiocontent: { type: "string", description: "Plain neutral spoken script with NO [bracket] tags or markdown. Follow strict script-matched phonetics: (1) For Myanmar voice, write 100% in Myanmar script with ZERO raw English/Latin words — spell EVERY English word, name, acronym, and tech term phonetically in Burmese (e.g. Hello -> ဟယ်လို, Okay -> အိုကေ, Narihito -> နာရီဟီတို, API -> အေပီအိုင်, AI -> အေအိုင်, React -> ရီအက်, Server -> ဆာဗာ). (2) For English voice, write 100% in English with ZERO Myanmar script — spell every Myanmar word or non-English name in smooth English phonetics (e.g. မင်္ဂလာပါ -> Min-ga-la-ba, Narihito -> Na-ri-hee-toe)." }
                 },
                 required: ["message", "audioname", "audiocontent"]
             }
