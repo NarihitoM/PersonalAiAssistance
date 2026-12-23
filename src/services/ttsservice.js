@@ -335,7 +335,11 @@ function synthesizeOnce(text, voice, timeoutMs) {
             else resolve(result);
         };
 
-        const socket = tls.connect(443, HOST, { servername: HOST }, () => {
+        const socket = tls.connect(443, HOST, {
+            servername: HOST,
+            ALPNProtocols: ["http/1.1"],
+            minVersion: "TLSv1.2"
+        }, () => {
             const req = [
                 `GET ${wsPath} HTTP/1.1`,
                 `Host: ${HOST}`,
@@ -356,7 +360,13 @@ function synthesizeOnce(text, voice, timeoutMs) {
 
         const timer = setTimeout(() => finish(new Error("Edge TTS timed out")), timeoutMs);
 
-        socket.on("error", (err) => finish(err));
+        socket.on("error", (err) => {
+            if (audioChunks.length > 0 && /ECONNRESET/i.test(err.message || "")) {
+                finish(null, Buffer.concat(audioChunks));
+            } else {
+                finish(err);
+            }
+        });
 
         socket.on("close", () => {
             if (!settled) {
@@ -544,6 +554,56 @@ export function selectNeuralVoice(text, language = "en") {
     return LANGUAGE_VOICE_MAP[language] || ENGLISH_VOICE;
 }
 
+function splitTtsChunks(text, maxLen = 180) {
+    if (text.length <= maxLen) return [text];
+    const chunks = [];
+    let rest = text;
+    while (rest.length > maxLen) {
+        let splitAt = -1;
+        for (const sep of ["။", "。", "!", "?", ".", "\n", ",", " "]) {
+            const idx = rest.lastIndexOf(sep, maxLen);
+            if (idx >= Math.floor(maxLen * 0.4)) {
+                splitAt = idx + sep.length;
+                break;
+            }
+        }
+        if (splitAt <= 0) splitAt = maxLen;
+        chunks.push(rest.slice(0, splitAt).trim());
+        rest = rest.slice(splitAt).trim();
+    }
+    if (rest) chunks.push(rest);
+    return chunks.filter(Boolean);
+}
+
+async function synthesizeWithGoogleFallback(text, voice, timeoutMs) {
+    const tl = voice.slice(0, 2).toLowerCase();
+    const chunks = splitTtsChunks(text, 180);
+    const buffers = [];
+    for (const chunk of chunks) {
+        const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(chunk)}`;
+        let lastErr;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                const res = await fetch(url, {
+                    headers: { "User-Agent": `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROMIUM_MAJOR}.0.0.0 Safari/537.36` },
+                    signal: AbortSignal.timeout(timeoutMs)
+                });
+                if (!res.ok) throw new Error(`Google TTS failed: ${res.status}`);
+                const buf = Buffer.from(await res.arrayBuffer());
+                if (!buf.length) throw new Error("Google TTS returned empty audio");
+                buffers.push(buf);
+                lastErr = null;
+                break;
+            } catch (err) {
+                lastErr = err;
+                if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 400));
+            }
+        }
+        if (lastErr) throw lastErr;
+    }
+    return Buffer.concat(buffers);
+}
+
 export async function synthesizeSpeech(text, { language = "en", voice, timeoutMs = 25000 } = {}) {
     let cleanText = String(text || "")
         .replace(/\[[^\]]*\]/g, "")
@@ -557,10 +617,12 @@ export async function synthesizeSpeech(text, { language = "en", voice, timeoutMs
         cleanText = applyMyanmarPhonetics(cleanText);
     }
 
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    let lastErr;
+    for (let attempt = 1; attempt <= 3; attempt++) {
         try {
             return await synthesizeOnce(cleanText, chosenVoice, timeoutMs);
         } catch (err) {
+            lastErr = err;
             if (attempt === 1 && err.serverDate) {
                 const parsed = Date.parse(err.serverDate);
                 if (!Number.isNaN(parsed)) {
@@ -568,7 +630,12 @@ export async function synthesizeSpeech(text, { language = "en", voice, timeoutMs
                     continue;
                 }
             }
-            if (attempt === 2) throw err;
+            if (attempt < 3) {
+                await new Promise(resolve => setTimeout(resolve, 500 * attempt));
+            }
         }
     }
+
+    console.log(`Edge TTS failed (${lastErr?.message}), falling back to Google TTS`);
+    return synthesizeWithGoogleFallback(cleanText, chosenVoice, timeoutMs);
 }
