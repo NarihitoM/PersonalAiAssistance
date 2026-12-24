@@ -78,8 +78,6 @@ export async function clearModelFailed(model) {
 
 export const DAILY_IMAGE_LIMIT = 10;
 const dailyImageFallback = new Map();
-const toolStatsFallback = new Map();
-const pausedFallback = new Set();
 
 function utcDayKey() {
     return new Date().toISOString().slice(0, 10);
@@ -117,49 +115,4 @@ export async function incrementDailyImageUsage(chatid, isOwner = false) {
         } catch {}
     }
     dailyImageFallback.set(key, (dailyImageFallback.get(key) || 0) + 1);
-}
-
-export async function incrementToolStat(toolName) {
-    if (!toolName) return;
-    toolStatsFallback.set(toolName, (toolStatsFallback.get(toolName) || 0) + 1);
-    const c = await getRedisClient();
-    if (!c) return;
-    try { await c.hIncrBy("stats:tools", toolName, 1); } catch {}
-}
-
-export async function getToolStats() {
-    const c = await getRedisClient();
-    if (c) {
-        try {
-            const raw = await c.hGetAll("stats:tools");
-            const entries = Object.entries(raw || {}).map(([k, v]) => [k, Number(v) || 0]);
-            if (entries.length) return entries.sort((a, b) => b[1] - a[1]);
-        } catch {}
-    }
-    return [...toolStatsFallback.entries()].sort((a, b) => b[1] - a[1]);
-}
-
-export async function setBotPaused(target, paused) {
-    const key = `bot:paused:${target}`;
-    if (paused) pausedFallback.add(key);
-    else pausedFallback.delete(key);
-    const c = await getRedisClient();
-    if (!c) return;
-    try {
-        if (paused) await c.set(key, "1");
-        else await c.del(key);
-    } catch {}
-}
-
-export async function isBotPaused(chatid) {
-    const keys = ["bot:paused:global", `bot:paused:${chatid}`];
-    if (keys.some(k => pausedFallback.has(k))) return true;
-    const c = await getRedisClient();
-    if (!c) return false;
-    try {
-        const vals = await c.mGet(keys);
-        return vals.some(Boolean);
-    } catch {
-        return false;
-    }
 }

@@ -7,7 +7,7 @@ import { systempromptforimage } from "../prompts/systemprompt.js";
 import { tools } from "../tools/tools.js";
 import userquery from "../models/userquery.js";
 import Reminder from "../models/reminder.js";
-import { checkDailyImageLimit, incrementDailyImageUsage, incrementToolStat } from "./rediscache.js";
+import { checkDailyImageLimit, incrementDailyImageUsage } from "./rediscache.js";
 import ffmpeg from "fluent-ffmpeg";
 import ffmpegPath from "ffmpeg-static";
 import path from "path";
@@ -76,7 +76,6 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
     }
 
     const args = JSON.parse(toolCall.function.arguments || "{}");
-    incrementToolStat(toolCall.function.name).catch(() => {});
     const isOwner = Boolean(process.env.CHATID && String(chatid) === String(process.env.CHATID));
 
     if (toolCall.function.name === "create_voice") {

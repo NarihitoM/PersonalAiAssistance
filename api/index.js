@@ -4,8 +4,7 @@ import { message, messageBatch } from "../src/controllers/messagecontroller.js";
 import usersession from "../src/models/usersession.js";
 import userquery from "../src/models/userquery.js";
 import processedMessage from "../src/models/processedMessage.js";
-import Reminder from "../src/models/reminder.js";
-import { markOwnerActive, isOwnerActive, collectAlbum, isBotPaused, setBotPaused, getToolStats } from "../src/services/rediscache.js";
+import { markOwnerActive, isOwnerActive, collectAlbum } from "../src/services/rediscache.js";
 import { flushDueReminders } from "./cron/reminders.js";
 
 configDotenv();
@@ -115,28 +114,6 @@ const MODE_KEYBOARD = {
     ]]
 };
 
-async function fetchOpenRouterBalance() {
-    const key = process.env.OPENROUTER;
-    if (!key) return "Not configured";
-    try {
-        const [creditsRes, keyRes] = await Promise.all([
-            fetch("https://openrouter.ai/api/v1/credits", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) }),
-            fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) })
-        ]);
-        const creditsData = creditsRes.ok ? (await creditsRes.json())?.data : null;
-        const keyData = keyRes.ok ? (await keyRes.json())?.data : null;
-        const acctRem = creditsData ? (creditsData.total_credits - creditsData.total_usage) : null;
-        const keyRem = keyData?.limit_remaining ?? null;
-        const parts = [];
-        if (acctRem !== null) parts.push(`Account: $${acctRem.toFixed(2)} left`);
-        if (keyRem !== null) parts.push(`Key limit: $${Number(keyRem).toFixed(2)} left`);
-        if (keyData?.usage_daily !== undefined) parts.push(`Today: $${Number(keyData.usage_daily).toFixed(2)}`);
-        return parts.length ? parts.join(" | ") : "Unavailable";
-    } catch {
-        return "Unavailable";
-    }
-}
-
 async function setUserMode(bot, chatid, mode, businessConnectionId) {
     await usersession.findOneAndUpdate(
         { userid: String(chatid) },
@@ -199,14 +176,14 @@ export default async function handler(req, res) {
         const parts = (msg.text || "").trim().split(/\s+/);
         const command = parts[0]?.split("@")[0]?.toLowerCase();
 
-        if (isOwner && msg.business_connection_id && command !== "/pause" && command !== "/resume") {
+        if (isOwner && msg.business_connection_id) {
             await markOwnerActive(chatid);
             return res.status(200).send("Ok");
         }
 
         const businessConnectionId = msg.business_connection_id;
-        if (businessConnectionId && !isOwner && (await isOwnerActive(chatid) || await isBotPaused(chatid))) {
-            console.log(`Owner active or bot paused in chat ${chatid}, skipping AI auto-reply`);
+        if (businessConnectionId && await isOwnerActive(chatid)) {
+            console.log(`Owner active in chat ${chatid}, skipping AI auto-reply`);
             return res.status(200).send("OK");
         }
         const dedupKey = `${chatid}:${msg.message_id}${msg.dedupSuffix || ""}`;
@@ -269,56 +246,6 @@ export default async function handler(req, res) {
             } else {
                 await sendReply(chatid, "Choose reply tone mode:", { reply_markup: MODE_KEYBOARD });
             }
-            return res.status(200).send("OK");
-        }
-        if (command === "/pause") {
-            if (!isOwner) {
-                await sendReply(chatid, "Only Narihito can use this command.");
-                return res.status(200).send("OK");
-            }
-            const target = String(parts[1] || "").toLowerCase() === "all" ? "global" : String(chatid);
-            await setBotPaused(target, true);
-            await sendReply(chatid, target === "global" ? "AI auto-reply paused globally." : "AI auto-reply paused for this chat.");
-            return res.status(200).send("OK");
-        }
-        if (command === "/resume") {
-            if (!isOwner) {
-                await sendReply(chatid, "Only Narihito can use this command.");
-                return res.status(200).send("OK");
-            }
-            const target = String(parts[1] || "").toLowerCase() === "all" ? "global" : String(chatid);
-            await setBotPaused(target, false);
-            await sendReply(chatid, target === "global" ? "AI auto-reply resumed globally." : "AI auto-reply resumed for this chat.");
-            return res.status(200).send("OK");
-        }
-        if (command === "/stats") {
-            if (!isOwner) {
-                await sendReply(chatid, "Only Narihito can use this command.");
-                return res.status(200).send("OK");
-            }
-            const [userCount, sessionCount, pendingReminders, toolStats, openRouter, pausedGlobal] = await Promise.all([
-                userquery.countDocuments(),
-                usersession.countDocuments(),
-                Reminder.countDocuments({ sent: false }),
-                getToolStats(),
-                fetchOpenRouterBalance(),
-                isBotPaused("global")
-            ]);
-            const topTools = toolStats.length
-                ? toolStats.slice(0, 6).map(([name, count]) => `- ${name}: ${count}`).join("\n")
-                : "- No tool calls recorded yet";
-            const summary = [
-                "Bot Stats",
-                `Users with history: ${userCount}`,
-                `Active sessions: ${sessionCount}`,
-                `Pending reminders: ${pendingReminders}`,
-                `Global business auto-reply: ${pausedGlobal ? "Paused" : "Active"}`,
-                `OpenRouter: ${openRouter}`,
-                "",
-                "Top tools:",
-                topTools
-            ].join("\n");
-            await sendReply(chatid, summary);
             return res.status(200).send("OK");
         }
 
