@@ -261,15 +261,19 @@ export async function sendBotMessage(bot, chatid, text, options = {}) {
     await bot.sendChatAction(chatid, "typing", options);
 
     const chunks = splitMessage(safeText);
+    let firstSent = null;
     for (let i = 0; i < chunks.length; i++) {
         const sendOptions = i === 0 ? { ...options } : { ...options, reply_to_message_id: undefined };
+        let sent;
         try {
-            await bot.sendMessage(chatid, telegramifyMarkdown(chunks[i], "remove"), { ...sendOptions, parse_mode: "MarkdownV2" });
+            sent = await bot.sendMessage(chatid, telegramifyMarkdown(chunks[i], "remove"), { ...sendOptions, parse_mode: "MarkdownV2" });
         } catch (err) {
             console.log("sendBotMessage parse failed, falling back to plain text:", err.message);
-            await bot.sendMessage(chatid, chunks[i], sendOptions);
+            sent = await bot.sendMessage(chatid, chunks[i], sendOptions);
         }
+        if (i === 0) firstSent = sent;
     }
+    return firstSent;
 }
 
 export const getPdfTextFromUrl = async (fileUrl) => {

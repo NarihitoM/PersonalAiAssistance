@@ -7,6 +7,7 @@ const ReminderSchema = new mongoose.Schema({
     remindAt: { type: Date, required: true, index: true },
     remainingCount: { type: Number, default: 1 },
     intervalMinutes: { type: Number, default: 0 },
+    pinnedMessageId: { type: Number, default: null },
     sent: { type: Boolean, default: false, index: true },
     createdAt: { type: Date, default: Date.now }
 });

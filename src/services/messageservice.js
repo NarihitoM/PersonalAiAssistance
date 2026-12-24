@@ -601,16 +601,30 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
         const repeatCount = Math.min(20, Math.max(1, parseInt(args.repeat_count, 10) || 1));
         const intervalMinutes = repeatCount > 1 ? Math.max(1, Number(args.interval_minutes) || 60) : 0;
         const cleanText = String(args.text || "").replace(/^reminder\s*:\s*/i, "").trim().slice(0, 500);
+        const reply = String(args.message || `Reminder set for ${remindAt.toUTCString()}.`).trim();
+        const sentMsg = await sendBotMessage(bot, chatid, reply, options);
+
+        let pinnedMessageId = null;
+        if (sentMsg?.message_id) {
+            try {
+                const pinOptions = {
+                    disable_notification: true,
+                    ...(options.business_connection_id ? { business_connection_id: options.business_connection_id } : {})
+                };
+                await bot.pinChatMessage(chatid, sentMsg.message_id, pinOptions);
+                pinnedMessageId = sentMsg.message_id;
+            } catch {}
+        }
+
         await Reminder.create({
             chatId: String(chatid),
             businessConnectionId: options.business_connection_id || null,
             text: cleanText,
             remindAt,
             remainingCount: repeatCount,
-            intervalMinutes
+            intervalMinutes,
+            pinnedMessageId
         });
-        const reply = String(args.message || `Reminder set for ${remindAt.toUTCString()}.`).trim();
-        await sendBotMessage(bot, chatid, reply, options);
         await userquery.findOneAndUpdate({ userid: chatid }, {
             $push: { messages: { role: "assistant", content: reply } }
         }, { upsert: true });
@@ -680,11 +694,30 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             updates.intervalMinutes = nextCount > 1 ? Math.max(1, Number(args.interval_minutes) || 60) : 0;
         }
 
+        const reply = String(args.message || "Reminder updated.").trim();
+        const sentMsg = await sendBotMessage(bot, chatid, reply, options);
+
+        if (target.pinnedMessageId) {
+            try {
+                await bot.unpinChatMessage(chatid, {
+                    message_id: target.pinnedMessageId,
+                    ...(options.business_connection_id ? { business_connection_id: options.business_connection_id } : {})
+                });
+            } catch {}
+        }
+        if (sentMsg?.message_id) {
+            try {
+                await bot.pinChatMessage(chatid, sentMsg.message_id, {
+                    disable_notification: true,
+                    ...(options.business_connection_id ? { business_connection_id: options.business_connection_id } : {})
+                });
+                updates.pinnedMessageId = sentMsg.message_id;
+            } catch {}
+        }
+
         if (Object.keys(updates).length) {
             await Reminder.updateOne({ _id: target._id }, { $set: updates });
         }
-        const reply = String(args.message || "Reminder updated.").trim();
-        await sendBotMessage(bot, chatid, reply, options);
         await userquery.findOneAndUpdate({ userid: chatid }, {
             $push: { messages: { role: "assistant", content: reply } }
         }, { upsert: true });
@@ -693,31 +726,43 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
 
     if (toolCall.function.name === "cancel_reminder") {
         const rawId = String(args.reminder_id || "").trim();
-        let deletedCount = 0;
+        let cancelled = [];
         if (rawId.toLowerCase() === "all") {
-            const res = await Reminder.deleteMany({ chatId: String(chatid), sent: false });
-            deletedCount = res.deletedCount || 0;
+            cancelled = await Reminder.find({ chatId: String(chatid), sent: false }).lean();
+            if (cancelled.length) {
+                await Reminder.deleteMany({ chatId: String(chatid), sent: false });
+            }
         } else {
             let deleted = null;
             if (/^[a-f0-9]{24}$/i.test(rawId)) {
-                deleted = await Reminder.findOneAndDelete({ _id: rawId, chatId: String(chatid), sent: false });
+                deleted = await Reminder.findOneAndDelete({ _id: rawId, chatId: String(chatid), sent: false }).lean();
             }
             if (!deleted) {
-                const latest = await Reminder.findOne({ chatId: String(chatid), sent: false }).sort({ createdAt: -1 });
+                const latest = await Reminder.findOne({ chatId: String(chatid), sent: false }).sort({ createdAt: -1 }).lean();
                 if (latest) {
                     await Reminder.deleteOne({ _id: latest._id });
                     deleted = latest;
                 }
             }
-            deletedCount = deleted ? 1 : 0;
+            if (deleted) cancelled = [deleted];
         }
-        if (!deletedCount) {
+        if (!cancelled.length) {
             const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
                 tools,
                 tool_choice: "auto",
                 messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ error: "No active reminder found to cancel" }) }]
             }));
             return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+        }
+        for (const item of cancelled) {
+            if (item.pinnedMessageId) {
+                try {
+                    await bot.unpinChatMessage(chatid, {
+                        message_id: item.pinnedMessageId,
+                        ...(options.business_connection_id ? { business_connection_id: options.business_connection_id } : {})
+                    });
+                } catch {}
+            }
         }
         const reply = String(args.message || "Reminder cancelled.").trim();
         await sendBotMessage(bot, chatid, reply, options);

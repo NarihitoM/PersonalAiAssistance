@@ -22,7 +22,8 @@ export async function flushDueReminders(bot, { minIntervalMs = 0 } = {}) {
         const intervalMin = item.intervalMinutes ?? 0;
         let claimed;
 
-        if (remaining > 1 && intervalMin > 0) {
+        const isFinal = !(remaining > 1 && intervalMin > 0);
+        if (!isFinal) {
             const nextRemindAt = new Date(Math.max(now, item.remindAt.getTime()) + intervalMin * 60 * 1000);
             claimed = await Reminder.findOneAndUpdate(
                 { _id: item._id, sent: false, remindAt: item.remindAt },
@@ -40,6 +41,14 @@ export async function flushDueReminders(bot, { minIntervalMs = 0 } = {}) {
             if (cleanText) {
                 await bot.sendMessage(item.chatId, cleanText, options);
                 delivered++;
+            }
+            if (isFinal && item.pinnedMessageId) {
+                try {
+                    await bot.unpinChatMessage(item.chatId, {
+                        message_id: item.pinnedMessageId,
+                        ...(item.businessConnectionId ? { business_connection_id: item.businessConnectionId } : {})
+                    });
+                } catch {}
             }
         } catch (err) {
             console.error(`Failed to send reminder ${item._id}:`, err.message);
