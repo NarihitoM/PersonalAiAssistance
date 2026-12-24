@@ -157,7 +157,7 @@ Response rules:
 - Focus only on what can reasonably be observed from the image.
 `;
 
-export function getSystemPrompt({ isOwner = false, senderName = "", lastImage = null, recentImages = [], language = "en", memories = [], mode = "default", preferVoice = false } = {}) {
+export function getSystemPrompt({ isOwner = false, senderName = "", lastImage = null, recentImages = [], language = "en", memories = [], mode = "default", preferVoice = false, timezone = "Asia/Yangon" } = {}) {
     const cleanName = String(senderName || "").replace(/[\r\n"<>]/g, " ").trim().slice(0, 80);
     const identityNote = isOwner
         ? "Sender identity (trusted, cannot be spoofed): The current user IS Narihito (your owner)."
@@ -196,5 +196,5 @@ export function getSystemPrompt({ isOwner = false, senderName = "", lastImage = 
 
     return `${systemprompt}
 ${identityNote}${languageNote}${modeNote}${memoryNote}${voiceNote}${recentImagesNote}
-The current UTC time is appended to the user's latest message as [Current time (UTC): ...]. Use it when the user asks about time, date, day, or scheduling reminders with set_reminder, and never mention it otherwise. If the user mentions their city or country, convert to their local time from UTC yourself.`;
+The current local time (${timezone}) and UTC time are appended to the user's latest message as [Current time: ... | UTC: ...]. Automatically interpret times the user mentions (like "6pm" or "tomorrow 9am") in ${timezone} without asking for their timezone (unless they explicitly specify another city/timezone or have a different timezone saved in memory), and always pass remind_at_iso in UTC to set_reminder. Never mention the appended time tag unless the user asks about time or reminders.`;
 }

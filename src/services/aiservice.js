@@ -37,11 +37,35 @@ export async function mistralChatCompletion({ tools, messages }) {
     };
 }
 
-function withCurrentTime(messages) {
+function formatCurrentTime(timezone = "Asia/Yangon") {
+    const now = new Date();
+    const utcIso = now.toISOString().replace(/\.\d{3}Z$/, "Z");
+    try {
+        const localStr = new Intl.DateTimeFormat("en-CA", {
+            timeZone: timezone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false
+        }).format(now).replace(",", "");
+        const offsetPart = new Intl.DateTimeFormat("en-US", {
+            timeZone: timezone,
+            timeZoneName: "shortOffset"
+        }).formatToParts(now).find(p => p.type === "timeZoneName")?.value || "";
+        return `[Current time: ${localStr} ${timezone}${offsetPart ? ` (${offsetPart})` : ""} | UTC: ${utcIso}]`;
+    } catch {
+        return `[Current time (UTC): ${utcIso}]`;
+    }
+}
+
+function withCurrentTime(messages, timezone = "Asia/Yangon") {
     const idx = messages.findLastIndex(m => m.role === "user" && typeof m.content === "string");
     if (idx === -1) return messages;
     const copy = [...messages];
-    copy[idx] = { ...copy[idx], content: `${copy[idx].content}\n\n[Current time (UTC): ${new Date().toUTCString()}]` };
+    copy[idx] = { ...copy[idx], content: `${copy[idx].content}\n\n${formatCurrentTime(timezone)}` };
     return copy;
 }
 
@@ -93,7 +117,8 @@ function assertValidResponse(res) {
 }
 
 export async function chatCompletion(params) {
-    params = { ...params, messages: withCurrentTime(params.messages) };
+    const { timezone = "Asia/Yangon", ...rest } = params;
+    params = { ...rest, messages: withCurrentTime(rest.messages, timezone) };
     let lastErr;
     for (const fallbackModel of FALLBACK_MODELS) {
         if (await isModelFailed(fallbackModel)) {

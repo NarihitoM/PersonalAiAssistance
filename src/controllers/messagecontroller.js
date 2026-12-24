@@ -239,6 +239,29 @@ async function describeMessage(bot, msg, options, { preAnalyze = false } = {}) {
     return null;
 }
 
+const LANG_TIMEZONES = {
+    my: "Asia/Yangon",
+    th: "Asia/Bangkok",
+    ja: "Asia/Tokyo",
+    ko: "Asia/Seoul",
+    zh: "Asia/Shanghai",
+    vi: "Asia/Ho_Chi_Minh",
+    id: "Asia/Jakarta",
+    ms: "Asia/Kuala_Lumpur",
+    hi: "Asia/Kolkata",
+    tl: "Asia/Manila",
+    fil: "Asia/Manila"
+};
+
+function detectUserTimezone(language, msg) {
+    if (language && language !== "en" && LANG_TIMEZONES[language]) {
+        return LANG_TIMEZONES[language];
+    }
+    const tgCode = String(msg?.from?.language_code || "").toLowerCase().split("-")[0];
+    if (LANG_TIMEZONES[tgCode]) return LANG_TIMEZONES[tgCode];
+    return "Asia/Yangon";
+}
+
 function getSenderInfo(msg) {
     const ownerId = Number(process.env.CHATID);
     const isOwner = Boolean(ownerId && msg.from?.id === ownerId);
@@ -253,7 +276,7 @@ const LANGUAGE_DIRECTIVES = {
     th: "[IMPORTANT: Reply ONLY in Thai (ภาษาไทย). Ignore the language of earlier messages.]"
 };
 
-async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt, senderInfo, language = "en", mode = "default", preferVoice = false) {
+async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt, senderInfo, language = "en", mode = "default", preferVoice = false, timezone = "Asia/Yangon") {
     const setFields = {
         ...(lastFile ? { lastFile } : {}),
         ...(lastImage ? { lastImage } : {})
@@ -301,7 +324,8 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
                 memories: historymessage?.memories,
                 language,
                 mode,
-                preferVoice
+                preferVoice,
+                timezone
             })
         },
         ...recentMessages
@@ -310,7 +334,8 @@ async function askAI(bot, chatid, options, content, lastFile, lastImage, attempt
     const response = await withTypingAction(bot, chatid, options, () => chatCompletion({
         tools,
         tool_choice: "auto",
-        messages
+        messages,
+        timezone
     }));
 
     await handleAIResponse(bot, chatid, options, response, messages, 0, language);
@@ -355,7 +380,8 @@ export const message = (bot) => async (msg, businessConnectionId, attempt = 1, l
             return;
         }
         const preferVoice = Boolean(msg.voice);
-        await askAI(bot, chatid, options, item.content, item.lastFile, item.lastImage, attempt, getSenderInfo(msg), language, mode, preferVoice);
+        const timezone = detectUserTimezone(language, msg);
+        await askAI(bot, chatid, options, item.content, item.lastFile, item.lastImage, attempt, getSenderInfo(msg), language, mode, preferVoice, timezone);
     } catch (err) {
         await handleFailure(bot, chatid, options, err, attempt, () => message(bot)(msg, businessConnectionId, attempt + 1, language, mode));
     }
@@ -387,7 +413,8 @@ export const messageBatch = (bot) => async (msgs, businessConnectionId, attempt 
         if (!parts.length) return;
 
         const content = `The user sent ${msgs.length} items together in one album. Consider all of them together and reply once.\n\n${parts.join("\n\n")}`;
-        await askAI(bot, chatid, options, content, lastFile, lastImage, attempt, getSenderInfo(msgs[0]), language, mode, false);
+        const timezone = detectUserTimezone(language, msgs[0]);
+        await askAI(bot, chatid, options, content, lastFile, lastImage, attempt, getSenderInfo(msgs[0]), language, mode, false, timezone);
     } catch (err) {
         await handleFailure(bot, chatid, options, err, attempt, () => messageBatch(bot)(msgs, businessConnectionId, attempt + 1, language, mode));
     }
