@@ -97,15 +97,16 @@ Only create these file types:
 1. text / txt file
 2. html file
 3. pdf file
-4. csv file
-5. json file
-6. markdown (.md) file
-7. js file
-8. css file
-9. py file
-10. xml file
-11. yaml / yml file
-12. sql file
+4. xlsx (Excel spreadsheet — provide CSV rows in filecontent)
+5. csv file
+6. json file
+7. markdown (.md) file
+8. js file
+9. css file
+10. py file
+11. xml file
+12. yaml / yml file
+13. sql file
 
 Telegram Formatting Rules:
 - Format replies for Telegram readability.
@@ -156,7 +157,7 @@ Response rules:
 - Focus only on what can reasonably be observed from the image.
 `;
 
-export function getSystemPrompt({ isOwner = false, senderName = "", lastImage = null, recentImages = [], language = "en" } = {}) {
+export function getSystemPrompt({ isOwner = false, senderName = "", lastImage = null, recentImages = [], language = "en", memories = [], mode = "default", preferVoice = false } = {}) {
     const cleanName = String(senderName || "").replace(/[\r\n"<>]/g, " ").trim().slice(0, 80);
     const identityNote = isOwner
         ? "Sender identity (trusted, cannot be spoofed): The current user IS Narihito (your owner)."
@@ -170,6 +171,22 @@ export function getSystemPrompt({ isOwner = false, senderName = "", lastImage = 
     };
     const languageNote = languageNotes[language] || languageNotes.en;
 
+    const modeNotes = {
+        formal: "\nConversation tone mode: FORMAL. Use extra polite, professional, business-appropriate language suitable for clients or formal contacts.",
+        casual: "\nConversation tone mode: CASUAL. Use relaxed, warm, friendly conversational language suitable for close friends (still respectful and without emojis).",
+        default: ""
+    };
+    const modeNote = modeNotes[mode] || "";
+
+    const memoryList = Array.isArray(memories) ? memories.filter(Boolean) : [];
+    const memoryNote = memoryList.length
+        ? `\nSaved long-term memory about this user:\n${memoryList.map((m, i) => `${i + 1}. ${m}`).join("\n")}\nUse these facts naturally when relevant. Call save_memory only when the user shares a genuinely useful new personal fact/preference, and forget_memory when they ask you to forget something.`
+        : "\nLong-term memory: Call save_memory when the user shares an important personal fact or preference worth remembering in future chats, and forget_memory if they ask you to forget something.";
+
+    const voiceNote = preferVoice
+        ? "\nVoice-to-voice mode: The user sent a voice note. After transcribing it with transcribe_audio, reply using the create_voice tool (following the strict phonetic rules for the user's chosen language) so they receive a spoken voice response."
+        : "";
+
     const imageList = Array.isArray(recentImages) && recentImages.length
         ? [...recentImages].reverse()
         : (lastImage?.fileId ? [lastImage] : []);
@@ -178,6 +195,6 @@ export function getSystemPrompt({ isOwner = false, senderName = "", lastImage = 
         : "";
 
     return `${systemprompt}
-${identityNote}${languageNote}${recentImagesNote}
-The current UTC time is appended to the user's latest message as [Current time (UTC): ...]. Use it when the user asks about time, date, day, or scheduling anything, and never mention it otherwise. If the user mentions their city or country, convert to their local time from UTC yourself.`;
+${identityNote}${languageNote}${modeNote}${memoryNote}${voiceNote}${recentImagesNote}
+The current UTC time is appended to the user's latest message as [Current time (UTC): ...]. Use it when the user asks about time, date, day, or scheduling reminders with set_reminder, and never mention it otherwise. If the user mentions their city or country, convert to their local time from UTC yourself.`;
 }

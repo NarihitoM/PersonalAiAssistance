@@ -6,6 +6,8 @@ import { analyzeImage, assertPublicHttpsUrl } from "./geminiservice.js";
 import { systempromptforimage } from "../prompts/systemprompt.js";
 import { tools } from "../tools/tools.js";
 import userquery from "../models/userquery.js";
+import Reminder from "../models/reminder.js";
+import { checkDailyImageLimit, incrementDailyImageUsage, incrementToolStat } from "./rediscache.js";
 import ffmpeg from "fluent-ffmpeg";
 import ffmpegPath from "ffmpeg-static";
 import path from "path";
@@ -14,7 +16,7 @@ import fs from "fs";
 import PDFDocument from "pdfkit";
 import streamBuffers from "stream-buffers";
 import { renderMarkdownToPdf, stripInlineMarkdown } from "../utils/markdownpdf.js";
-import { withPhotoAction, withTypingAction, withChatAction, checkImageCooldown, sendBotMessage, resolveFileUrl, isFileRef, isTelegramFileUrl, fetchUrlWithRetry } from "../utils/utils.js";
+import { withPhotoAction, withTypingAction, withChatAction, checkImageCooldown, sendBotMessage, resolveFileUrl, isFileRef, isTelegramFileUrl, fetchUrlWithRetry, buildXlsxBuffer } from "../utils/utils.js";
 import { toFile } from "groq-sdk";
 
 ffmpeg.setFfmpegPath(ffmpegPath);
@@ -73,7 +75,9 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
         return;
     }
 
-    const args = JSON.parse(toolCall.function.arguments);
+    const args = JSON.parse(toolCall.function.arguments || "{}");
+    incrementToolStat(toolCall.function.name).catch(() => {});
+    const isOwner = Boolean(process.env.CHATID && String(chatid) === String(process.env.CHATID));
 
     if (toolCall.function.name === "create_voice") {
         const cleanCaption = String(args.message || "").replace(/\[[^\]]*\]/g, "").replace(/\s{2,}/g, " ").trim();
@@ -107,6 +111,11 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
     }
 
     if (toolCall.function.name === "generate_image") {
+        const daily = await checkDailyImageLimit(chatid, isOwner);
+        if (!daily.allowed) {
+            await sendBotMessage(bot, chatid, `You reached the daily image limit (${daily.limit} per day). Please try again tomorrow.`, options);
+            return;
+        }
         const cooldown = await checkImageCooldown(chatid);
         if (!cooldown.allowed) {
             await bot.sendMessage(chatid, `Please wait ${cooldown.remainingMin} more minute(s) before generating another image.`, options);
@@ -116,6 +125,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
         try {
             const image = await withPhotoAction(bot, chatid, options, () => generateImage(args.prompt, { timeoutMs: 60000 }));
 
+            await incrementDailyImageUsage(chatid, isOwner);
             await userquery.findOneAndUpdate({ userid: chatid }, { lastImageGeneratedAt: new Date() });
 
             const sent = await bot.sendPhoto(chatid, image, {
@@ -150,6 +160,11 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
     }
 
     if (toolCall.function.name === "edit_image") {
+        const daily = await checkDailyImageLimit(chatid, isOwner);
+        if (!daily.allowed) {
+            await sendBotMessage(bot, chatid, `You reached the daily image limit (${daily.limit} per day). Please try again tomorrow.`, options);
+            return;
+        }
         const cooldown = await checkImageCooldown(chatid);
         if (!cooldown.allowed) {
             await bot.sendMessage(chatid, `Please wait ${cooldown.remainingMin} more minute(s) before editing another image.`, options);
@@ -163,6 +178,7 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
                 return editImage(imageUrl, args.prompt, { timeoutMs: 60000 });
             });
 
+            await incrementDailyImageUsage(chatid, isOwner);
             await userquery.findOneAndUpdate({ userid: chatid }, { lastImageGeneratedAt: new Date() });
 
             const sent = await bot.sendPhoto(chatid, image, {
@@ -528,6 +544,89 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
         return;
     }
 
+    if (toolCall.function.name === "save_memory") {
+        const fact = String(args.fact || "").trim().slice(0, 150);
+        let result = { saved: false };
+        if (fact) {
+            const existing = await userquery.findOne({ userid: chatid });
+            const current = Array.isArray(existing?.memories) ? existing.memories : [];
+            const deduped = current.filter(m => m.toLowerCase() !== fact.toLowerCase());
+            deduped.push(fact);
+            const trimmed = deduped.slice(-20);
+            await userquery.findOneAndUpdate(
+                { userid: chatid },
+                { $set: { memories: trimmed } },
+                { upsert: true }
+            );
+            result = { saved: true, total: trimmed.length };
+        }
+        const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
+            tools,
+            tool_choice: "auto",
+            messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify(result) }]
+        }));
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+    }
+
+    if (toolCall.function.name === "forget_memory") {
+        const keyword = String(args.keyword || "").trim().toLowerCase();
+        const existing = await userquery.findOne({ userid: chatid });
+        const current = Array.isArray(existing?.memories) ? existing.memories : [];
+        const remaining = keyword ? current.filter(m => !m.toLowerCase().includes(keyword)) : current;
+        const removed = current.length - remaining.length;
+        if (removed > 0) {
+            await userquery.findOneAndUpdate(
+                { userid: chatid },
+                { $set: { memories: remaining } },
+                { upsert: true }
+            );
+        }
+        const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
+            tools,
+            tool_choice: "auto",
+            messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ removed, remaining: remaining.length }) }]
+        }));
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+    }
+
+    if (toolCall.function.name === "set_reminder") {
+        const remindAt = new Date(args.remind_at_iso);
+        if (Number.isNaN(remindAt.getTime()) || remindAt.getTime() <= Date.now()) {
+            const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
+                tools,
+                tool_choice: "auto",
+                messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ error: "remind_at_iso must be a valid future UTC ISO timestamp" }) }]
+            }));
+            return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+        }
+        await Reminder.create({
+            chatId: String(chatid),
+            businessConnectionId: options.business_connection_id || null,
+            text: String(args.text || "").trim().slice(0, 500),
+            remindAt
+        });
+        const reply = String(args.message || `Reminder set for ${remindAt.toUTCString()}.`).trim();
+        await sendBotMessage(bot, chatid, reply, options);
+        await userquery.findOneAndUpdate({ userid: chatid }, {
+            $push: { messages: { role: "assistant", content: reply } }
+        }, { upsert: true });
+        return;
+    }
+
+    if (toolCall.function.name === "list_reminders") {
+        const upcoming = await Reminder.find({ chatId: String(chatid), sent: false })
+            .sort({ remindAt: 1 })
+            .limit(10)
+            .lean();
+        const items = upcoming.map(r => ({ text: r.text, remindAtUtc: r.remindAt.toISOString() }));
+        const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
+            tools,
+            tool_choice: "auto",
+            messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ reminders: items }) }]
+        }));
+        return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+    }
+
     // create_file
     await sendGeneratedFile(bot, chatid, options, args);
 }
@@ -552,13 +651,16 @@ function normalizeFileType(filetype, filename) {
     const raw = cleaned || ext || "txt";
     if (raw === "md") return "markdown";
     if (raw === "yml") return "yaml";
-    if (raw === "xlsx" || raw === "xls" || raw === "sheet" || raw === "spreadsheet") return "csv";
+    if (raw === "xlsx" || raw === "xls" || raw === "sheet" || raw === "spreadsheet") return "xlsx";
     return raw;
 }
 
 async function sendGeneratedFile(bot, chatid, options, { filename, filetype, filecontent, message }) {
-    const safeFilename = path.basename(String(filename || "file.txt").replace(/<value#[a-f0-9]+>/gi, "").trim()) || "file.txt";
+    let safeFilename = path.basename(String(filename || "file.txt").replace(/<value#[a-f0-9]+>/gi, "").trim()) || "file.txt";
     const normalizedType = normalizeFileType(filetype, safeFilename);
+    if (normalizedType === "xlsx" && !safeFilename.toLowerCase().endsWith(".xlsx")) {
+        safeFilename = `${safeFilename.replace(/\.[^.]+$/, "")}.xlsx`;
+    }
 
     await withChatAction(bot, chatid, "upload_document", options, async () => {
         await userquery.findOneAndUpdate({ userid: chatid }, {
@@ -581,6 +683,15 @@ async function sendGeneratedFile(bot, chatid, options, { filename, filetype, fil
                 title: safeFilename,
                 caption: message
             }, { filename: safeFilename, contentType: "application/pdf" });
+        } else if (normalizedType === "xlsx") {
+            const xlsxBuffer = buildXlsxBuffer(filecontent, safeFilename.replace(/\.xlsx$/i, ""));
+            await bot.sendDocument(chatid, xlsxBuffer, {
+                ...options,
+                caption: message
+            }, {
+                filename: safeFilename,
+                contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            });
         } else {
             const filePath = path.join(os.tmpdir(), safeFilename);
             const content = normalizedType === "txt" || normalizedType === "text"

@@ -439,3 +439,177 @@ export const getXlsxTextFromUrl = async (fileUrl) => {
     const buffer = Buffer.from(await response.arrayBuffer());
     return extractXlsxText(buffer);
 };
+
+const CRC32_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) {
+            c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        table[i] = c >>> 0;
+    }
+    return table;
+})();
+
+function crc32(buf) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < buf.length; i++) {
+        crc = CRC32_TABLE[(crc ^ buf[i]) & 0xFF] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+function buildZipBuffer(files) {
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const [name, content] of Object.entries(files)) {
+        const nameBuf = Buffer.from(name, "utf-8");
+        const raw = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf-8");
+        const comp = zlib.deflateRawSync(raw);
+        const checksum = crc32(raw);
+
+        const local = Buffer.alloc(30 + nameBuf.length);
+        local.writeUInt32LE(0x04034B50, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(8, 8);
+        local.writeUInt32LE(checksum, 14);
+        local.writeUInt32LE(comp.length, 18);
+        local.writeUInt32LE(raw.length, 22);
+        local.writeUInt16LE(nameBuf.length, 26);
+        nameBuf.copy(local, 30);
+        locals.push(local, comp);
+
+        const cd = Buffer.alloc(46 + nameBuf.length);
+        cd.writeUInt32LE(0x02014B50, 0);
+        cd.writeUInt16LE(20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt16LE(8, 10);
+        cd.writeUInt32LE(checksum, 16);
+        cd.writeUInt32LE(comp.length, 20);
+        cd.writeUInt32LE(raw.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        nameBuf.copy(cd, 46);
+        centrals.push(cd);
+
+        offset += local.length + comp.length;
+    }
+    const cdBuf = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054B50, 0);
+    eocd.writeUInt16LE(centrals.length, 8);
+    eocd.writeUInt16LE(centrals.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
+function escapeXmlValue(str) {
+    return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&apos;");
+}
+
+function indexToColRef(idx) {
+    let col = "";
+    let n = idx + 1;
+    while (n > 0) {
+        const rem = (n - 1) % 26;
+        col = String.fromCharCode(65 + rem) + col;
+        n = Math.floor((n - 1) / 26);
+    }
+    return col;
+}
+
+function parseCsvRows(text) {
+    const rows = [];
+    let row = [];
+    let field = "";
+    let inQuotes = false;
+    const str = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    for (let i = 0; i < str.length; i++) {
+        const ch = str[i];
+        if (inQuotes) {
+            if (ch === "\"" && str[i + 1] === "\"") {
+                field += "\"";
+                i++;
+            } else if (ch === "\"") {
+                inQuotes = false;
+            } else {
+                field += ch;
+            }
+        } else if (ch === "\"") {
+            inQuotes = true;
+        } else if (ch === ",") {
+            row.push(field);
+            field = "";
+        } else if (ch === "\n") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+        } else {
+            field += ch;
+        }
+    }
+    if (field.length > 0 || row.length > 0) {
+        row.push(field);
+        rows.push(row);
+    }
+    return rows;
+}
+
+export function buildXlsxBuffer(csvText, sheetName = "Sheet1") {
+    const safeSheet = escapeXmlValue(String(sheetName || "Sheet1").replace(/[\[\]*?:/\\]/g, "").slice(0, 31) || "Sheet1");
+    const rows = parseCsvRows(csvText);
+    const sheetRowsXml = rows.map((cells, rIdx) => {
+        const rowNum = rIdx + 1;
+        const cellsXml = cells.map((val, cIdx) => {
+            const ref = `${indexToColRef(cIdx)}${rowNum}`;
+            const trimmed = String(val ?? "").trim();
+            if (trimmed !== "" && /^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+                return `<c r="${ref}"><v>${trimmed}</v></c>`;
+            }
+            return `<c r="${ref}" t="inlineStr"><is><t>${escapeXmlValue(val)}</t></is></c>`;
+        }).join("");
+        return `<row r="${rowNum}">${cellsXml}</row>`;
+    }).join("");
+
+    const files = {
+        "[Content_Types].xml":
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+            `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+            `<Default Extension="xml" ContentType="application/xml"/>` +
+            `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+            `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+            `</Types>`,
+        "_rels/.rels":
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+            `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+            `</Relationships>`,
+        "xl/workbook.xml":
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+            `<sheets><sheet name="${safeSheet}" sheetId="1" r:id="rId1"/></sheets>` +
+            `</workbook>`,
+        "xl/_rels/workbook.xml.rels":
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+            `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+            `</Relationships>`,
+        "xl/worksheets/sheet1.xml":
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+            `<sheetData>${sheetRowsXml}</sheetData>` +
+            `</worksheet>`
+    };
+
+    return buildZipBuffer(files);
+}

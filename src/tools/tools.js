@@ -3,14 +3,14 @@ export const tools = [
         type: "function",
         function: {
             name: "create_file",
-            description: "Create a file for the user and send it as a document. Supports text-based formats and pdf",
+            description: "Create a file for the user and send it as a document. Supports text-based formats, pdf, and real xlsx spreadsheets",
             parameters: {
                 type: "object",
                 properties: {
                     message: { type: "string", description: "Message to send along with the file" },
-                    filename: { type: "string", description: "Filename with extension, e.g. report.pdf, data.csv, script.js" },
-                    filetype: { type: "string", description: "File type: text, txt, html, pdf, csv, json, markdown, js, css, py, xml, yaml, or sql" },
-                    filecontent: { type: "string", description: "Full file content. If a video transcript, include timestamps and an overall summary." }
+                    filename: { type: "string", description: "Filename with extension, e.g. report.pdf, data.xlsx, data.csv, script.js" },
+                    filetype: { type: "string", description: "File type: text, txt, html, pdf, xlsx, csv, json, markdown, js, css, py, xml, yaml, or sql" },
+                    filecontent: { type: "string", description: "Full file content. For xlsx, provide clean comma-separated CSV rows (header row first). If a video transcript, include timestamps and an overall summary." }
                 },
                 required: ["message", "filename", "filetype", "filecontent"]
             }
@@ -259,6 +259,61 @@ export const tools = [
                     caption: { type: "string", description: "Optional caption or question about the video" }
                 },
                 required: ["video_url"]
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "save_memory",
+            description: "Save an important long-term fact about this user (such as their name, preferences, timezone, interests, or ongoing project) so you remember it in future chats.",
+            parameters: {
+                type: "object",
+                properties: {
+                    fact: { type: "string", description: "Concise, self-contained fact to remember about the user (max 150 chars)" }
+                },
+                required: ["fact"]
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "forget_memory",
+            description: "Remove saved long-term memories about this user that match a keyword when they ask you to forget something.",
+            parameters: {
+                type: "object",
+                properties: {
+                    keyword: { type: "string", description: "Keyword or phrase to match memories to delete" }
+                },
+                required: ["keyword"]
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "set_reminder",
+            description: "Schedule a reminder ping for this user at a future UTC time. Always compute remind_at_iso in UTC using the [Current time (UTC): ...] timestamp.",
+            parameters: {
+                type: "object",
+                properties: {
+                    text: { type: "string", description: "What to remind the user about" },
+                    remind_at_iso: { type: "string", description: "Future reminder timestamp in strict ISO-8601 UTC format, e.g. 2026-12-24T13:30:00Z" },
+                    message: { type: "string", description: "Confirmation message to send to the user right now in their chosen language" }
+                },
+                required: ["text", "remind_at_iso", "message"]
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "list_reminders",
+            description: "List all upcoming unsent reminders scheduled for this user.",
+            parameters: {
+                type: "object",
+                properties: {}
             }
         }
     }

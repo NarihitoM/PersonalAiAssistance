@@ -19,6 +19,9 @@ const User = await mongoose.Schema({
             source : { type : String }
         }
     ],
+    memories : [
+        { type : String }
+    ],
     messages : [
         {
             role : {type : String},
