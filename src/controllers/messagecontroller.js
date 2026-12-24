@@ -240,25 +240,80 @@ async function describeMessage(bot, msg, options, { preAnalyze = false } = {}) {
 }
 
 const LANG_TIMEZONES = {
-    my: "Asia/Yangon",
-    th: "Asia/Bangkok",
-    ja: "Asia/Tokyo",
-    ko: "Asia/Seoul",
-    zh: "Asia/Shanghai",
-    vi: "Asia/Ho_Chi_Minh",
-    id: "Asia/Jakarta",
-    ms: "Asia/Kuala_Lumpur",
-    hi: "Asia/Kolkata",
-    tl: "Asia/Manila",
-    fil: "Asia/Manila"
+    "my": "Asia/Yangon",
+    "th": "Asia/Bangkok",
+    "ja": "Asia/Tokyo",
+    "ko": "Asia/Seoul",
+    "zh": "Asia/Shanghai",
+    "zh-tw": "Asia/Taipei",
+    "zh-hk": "Asia/Hong_Kong",
+    "vi": "Asia/Ho_Chi_Minh",
+    "id": "Asia/Jakarta",
+    "ms": "Asia/Kuala_Lumpur",
+    "hi": "Asia/Kolkata",
+    "bn": "Asia/Dhaka",
+    "km": "Asia/Phnom_Penh",
+    "lo": "Asia/Vientiane",
+    "tl": "Asia/Manila",
+    "fil": "Asia/Manila",
+    "en-sg": "Asia/Singapore",
+    "en-gb": "Europe/London",
+    "en-au": "Australia/Sydney",
+    "en-nz": "Pacific/Auckland",
+    "en-ca": "America/Toronto",
+    "en-us": "America/New_York",
+    "de": "Europe/Berlin",
+    "fr": "Europe/Paris",
+    "es": "Europe/Madrid",
+    "it": "Europe/Rome",
+    "nl": "Europe/Amsterdam",
+    "pl": "Europe/Warsaw",
+    "pt-br": "America/Sao_Paulo",
+    "pt": "Europe/Lisbon",
+    "ru": "Europe/Moscow",
+    "uk": "Europe/Kyiv",
+    "tr": "Europe/Istanbul",
+    "ar": "Asia/Riyadh"
 };
 
+const PLACE_TIMEZONES = [
+    [/\b(myanmar|burma|yangon|mandalay|mmt)\b/i, "Asia/Yangon"],
+    [/\b(thailand|bangkok|chiang mai|phuket|ict)\b/i, "Asia/Bangkok"],
+    [/\b(singapore|sgt)\b/i, "Asia/Singapore"],
+    [/\b(malaysia|kuala lumpur|penang|myt)\b/i, "Asia/Kuala_Lumpur"],
+    [/\b(japan|tokyo|osaka|kyoto|jst)\b/i, "Asia/Tokyo"],
+    [/\b(korea|seoul|busan|kst)\b/i, "Asia/Seoul"],
+    [/\b(china|beijing|shanghai|shenzhen|cst)\b/i, "Asia/Shanghai"],
+    [/\b(taiwan|taipei)\b/i, "Asia/Taipei"],
+    [/\b(hong kong|hkt)\b/i, "Asia/Hong_Kong"],
+    [/\b(vietnam|hanoi|ho chi minh|saigon)\b/i, "Asia/Ho_Chi_Minh"],
+    [/\b(indonesia|jakarta|bali)\b/i, "Asia/Jakarta"],
+    [/\b(philippines|manila|pht)\b/i, "Asia/Manila"],
+    [/\b(india|delhi|mumbai|bangalore|ist)\b/i, "Asia/Kolkata"],
+    [/\b(dubai|uae|abu dhabi|gst)\b/i, "Asia/Dubai"],
+    [/\b(uk|united kingdom|london|britain|gmt|bst)\b/i, "Europe/London"],
+    [/\b(germany|berlin|france|paris|spain|madrid|italy|rome|cet)\b/i, "Europe/Berlin"],
+    [/\b(russia|moscow|msk)\b/i, "Europe/Moscow"],
+    [/\b(australia|sydney|melbourne|aest)\b/i, "Australia/Sydney"],
+    [/\b(new york|est|edt|boston|miami|toronto)\b/i, "America/New_York"],
+    [/\b(chicago|texas|dallas|houston)\b/i, "America/Chicago"],
+    [/\b(los angeles|california|san francisco|seattle|pst|pdt)\b/i, "America/Los_Angeles"]
+];
+
 function detectUserTimezone(language, msg) {
+    const text = String(msg?.text || msg?.caption || "");
+    for (const [pattern, tz] of PLACE_TIMEZONES) {
+        if (pattern.test(text)) return tz;
+    }
+
+    const fullCode = String(msg?.from?.language_code || "").toLowerCase();
+    if (LANG_TIMEZONES[fullCode]) return LANG_TIMEZONES[fullCode];
+    const baseCode = fullCode.split("-")[0];
+    if (baseCode && baseCode !== "en" && LANG_TIMEZONES[baseCode]) return LANG_TIMEZONES[baseCode];
+
     if (language && language !== "en" && LANG_TIMEZONES[language]) {
         return LANG_TIMEZONES[language];
     }
-    const tgCode = String(msg?.from?.language_code || "").toLowerCase().split("-")[0];
-    if (LANG_TIMEZONES[tgCode]) return LANG_TIMEZONES[tgCode];
     return "Asia/Yangon";
 }
 
