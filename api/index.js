@@ -271,19 +271,31 @@ export default async function handler(req, res) {
             }
             return res.status(200).send("OK");
         }
-        if (command === "/pause" && isOwner) {
+        if (command === "/pause") {
+            if (!isOwner) {
+                await sendReply(chatid, "Only Narihito can use this command.");
+                return res.status(200).send("OK");
+            }
             const target = String(parts[1] || "").toLowerCase() === "all" ? "global" : String(chatid);
             await setBotPaused(target, true);
             await sendReply(chatid, target === "global" ? "AI auto-reply paused globally." : "AI auto-reply paused for this chat.");
             return res.status(200).send("OK");
         }
-        if (command === "/resume" && isOwner) {
+        if (command === "/resume") {
+            if (!isOwner) {
+                await sendReply(chatid, "Only Narihito can use this command.");
+                return res.status(200).send("OK");
+            }
             const target = String(parts[1] || "").toLowerCase() === "all" ? "global" : String(chatid);
             await setBotPaused(target, false);
             await sendReply(chatid, target === "global" ? "AI auto-reply resumed globally." : "AI auto-reply resumed for this chat.");
             return res.status(200).send("OK");
         }
-        if (command === "/stats" && isOwner) {
+        if (command === "/stats") {
+            if (!isOwner) {
+                await sendReply(chatid, "Only Narihito can use this command.");
+                return res.status(200).send("OK");
+            }
             const [userCount, sessionCount, pendingReminders, toolStats, openRouter, pausedGlobal] = await Promise.all([
                 userquery.countDocuments(),
                 usersession.countDocuments(),
