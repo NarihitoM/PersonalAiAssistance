@@ -294,12 +294,14 @@ export const tools = [
         type: "function",
         function: {
             name: "set_reminder",
-            description: "Schedule a reminder ping for this user at a future UTC time. Always compute remind_at_iso in UTC using the [Current time (UTC): ...] timestamp.",
+            description: "Schedule a message/reminder for this user at a future UTC time. Always compute remind_at_iso in UTC using the current time tag. Supports one-time or repeating reminders if the user asks for multiple times.",
             parameters: {
                 type: "object",
                 properties: {
-                    text: { type: "string", description: "What to remind the user about" },
-                    remind_at_iso: { type: "string", description: "Future reminder timestamp in strict ISO-8601 UTC format, e.g. 2026-12-24T13:30:00Z" },
+                    text: { type: "string", description: "The exact natural message to send directly to the user when the time arrives (in their chosen language, spoken directly to them — NO 'Reminder:' prefix and NO third-person phrasing)" },
+                    remind_at_iso: { type: "string", description: "First reminder timestamp in strict ISO-8601 UTC format, e.g. 2026-12-24T13:30:00Z" },
+                    repeat_count: { type: "integer", description: "Optional number of times to send (default 1, max 20). Only set > 1 if the user explicitly asks to be reminded multiple times." },
+                    interval_minutes: { type: "number", description: "Optional minutes between repeated reminders when repeat_count > 1 (e.g. 10 for every 10 minutes, 60 for hourly, 1440 for daily)." },
                     message: { type: "string", description: "Confirmation message to send to the user right now in their chosen language" }
                 },
                 required: ["text", "remind_at_iso", "message"]

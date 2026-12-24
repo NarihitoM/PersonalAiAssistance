@@ -5,6 +5,8 @@ const ReminderSchema = new mongoose.Schema({
     businessConnectionId: { type: String, default: null },
     text: { type: String, required: true },
     remindAt: { type: Date, required: true, index: true },
+    remainingCount: { type: Number, default: 1 },
+    intervalMinutes: { type: Number, default: 0 },
     sent: { type: Boolean, default: false, index: true },
     createdAt: { type: Date, default: Date.now }
 });

@@ -598,11 +598,16 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             }));
             return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
         }
+        const repeatCount = Math.min(20, Math.max(1, parseInt(args.repeat_count, 10) || 1));
+        const intervalMinutes = repeatCount > 1 ? Math.max(1, Number(args.interval_minutes) || 60) : 0;
+        const cleanText = String(args.text || "").replace(/^reminder\s*:\s*/i, "").trim().slice(0, 500);
         await Reminder.create({
             chatId: String(chatid),
             businessConnectionId: options.business_connection_id || null,
-            text: String(args.text || "").trim().slice(0, 500),
-            remindAt
+            text: cleanText,
+            remindAt,
+            remainingCount: repeatCount,
+            intervalMinutes
         });
         const reply = String(args.message || `Reminder set for ${remindAt.toUTCString()}.`).trim();
         await sendBotMessage(bot, chatid, reply, options);

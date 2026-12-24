@@ -18,16 +18,29 @@ export async function flushDueReminders(bot, { minIntervalMs = 0 } = {}) {
 
     let delivered = 0;
     for (const item of due) {
-        const claimed = await Reminder.findOneAndUpdate(
-            { _id: item._id, sent: false },
-            { $set: { sent: true } },
-            { new: true }
-        );
+        const remaining = item.remainingCount ?? 1;
+        const intervalMin = item.intervalMinutes ?? 0;
+        let claimed;
+
+        if (remaining > 1 && intervalMin > 0) {
+            const nextRemindAt = new Date(Math.max(now, item.remindAt.getTime()) + intervalMin * 60 * 1000);
+            claimed = await Reminder.findOneAndUpdate(
+                { _id: item._id, sent: false, remindAt: item.remindAt },
+                { $set: { remindAt: nextRemindAt }, $inc: { remainingCount: -1 } },
+                { new: true }
+            );
+        } else {
+            claimed = await Reminder.findOneAndDelete({ _id: item._id, sent: false });
+        }
+
         if (!claimed) continue;
         try {
             const options = item.businessConnectionId ? { business_connection_id: item.businessConnectionId } : {};
-            await bot.sendMessage(item.chatId, `Reminder: ${item.text}`, options);
-            delivered++;
+            const cleanText = String(item.text || "").replace(/^reminder\s*:\s*/i, "").trim();
+            if (cleanText) {
+                await bot.sendMessage(item.chatId, cleanText, options);
+                delivered++;
+            }
         } catch (err) {
             console.error(`Failed to send reminder ${item._id}:`, err.message);
         }
