@@ -312,10 +312,44 @@ export const tools = [
         type: "function",
         function: {
             name: "list_reminders",
-            description: "List all upcoming unsent reminders scheduled for this user.",
+            description: "List all upcoming unsent reminders scheduled for this user (returns id, text, remindAtUtc, remainingCount, intervalMinutes).",
             parameters: {
                 type: "object",
                 properties: {}
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "update_reminder",
+            description: "Edit/reschedule an existing upcoming reminder for this user instead of creating a duplicate. Use whenever the user asks to change the time, message, or repeat count of a reminder they already set.",
+            parameters: {
+                type: "object",
+                properties: {
+                    reminder_id: { type: "string", description: "Optional reminder id from list_reminders. Omit to update the user's most recently created reminder." },
+                    text: { type: "string", description: "Optional updated direct message text" },
+                    remind_at_iso: { type: "string", description: "Optional updated future UTC ISO-8601 timestamp" },
+                    repeat_count: { type: "integer", description: "Optional updated repeat count (1-20)" },
+                    interval_minutes: { type: "number", description: "Optional updated minutes between repeats" },
+                    message: { type: "string", description: "Confirmation message to send to the user right now in their chosen language" }
+                },
+                required: ["message"]
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "cancel_reminder",
+            description: "Delete/cancel an existing upcoming reminder (or all reminders) for this user when they ask to cancel or stop a reminder.",
+            parameters: {
+                type: "object",
+                properties: {
+                    reminder_id: { type: "string", description: "Optional reminder id from list_reminders, or 'all' to cancel all reminders. Omit to cancel the most recently created reminder." },
+                    message: { type: "string", description: "Confirmation message to send to the user right now in their chosen language" }
+                },
+                required: ["message"]
             }
         }
     }

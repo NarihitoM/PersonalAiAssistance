@@ -622,13 +622,109 @@ export async function handleAIResponse(bot, chatid, options, response, messages,
             .sort({ remindAt: 1 })
             .limit(10)
             .lean();
-        const items = upcoming.map(r => ({ text: r.text, remindAtUtc: r.remindAt.toISOString() }));
+        const items = upcoming.map(r => ({
+            id: String(r._id),
+            text: r.text,
+            remindAtUtc: r.remindAt.toISOString(),
+            remainingCount: r.remainingCount ?? 1,
+            intervalMinutes: r.intervalMinutes ?? 0
+        }));
         const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
             tools,
             tool_choice: "auto",
             messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ reminders: items }) }]
         }));
         return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+    }
+
+    if (toolCall.function.name === "update_reminder") {
+        let target = null;
+        if (args.reminder_id && /^[a-f0-9]{24}$/i.test(String(args.reminder_id).trim())) {
+            target = await Reminder.findOne({ _id: String(args.reminder_id).trim(), chatId: String(chatid), sent: false });
+        }
+        if (!target) {
+            target = await Reminder.findOne({ chatId: String(chatid), sent: false }).sort({ createdAt: -1 });
+        }
+        if (!target) {
+            const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
+                tools,
+                tool_choice: "auto",
+                messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ error: "No active reminder found to update" }) }]
+            }));
+            return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+        }
+
+        const updates = {};
+        if (args.text) {
+            updates.text = String(args.text).replace(/^reminder\s*:\s*/i, "").trim().slice(0, 500);
+        }
+        if (args.remind_at_iso) {
+            const nextDate = new Date(args.remind_at_iso);
+            if (Number.isNaN(nextDate.getTime()) || nextDate.getTime() <= Date.now()) {
+                const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
+                    tools,
+                    tool_choice: "auto",
+                    messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ error: "remind_at_iso must be a valid future UTC ISO timestamp" }) }]
+                }));
+                return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+            }
+            updates.remindAt = nextDate;
+        }
+        if (args.repeat_count !== undefined) {
+            const count = Math.min(20, Math.max(1, parseInt(args.repeat_count, 10) || 1));
+            updates.remainingCount = count;
+            if (count === 1) updates.intervalMinutes = 0;
+        }
+        if (args.interval_minutes !== undefined) {
+            const nextCount = updates.remainingCount ?? target.remainingCount ?? 1;
+            updates.intervalMinutes = nextCount > 1 ? Math.max(1, Number(args.interval_minutes) || 60) : 0;
+        }
+
+        if (Object.keys(updates).length) {
+            await Reminder.updateOne({ _id: target._id }, { $set: updates });
+        }
+        const reply = String(args.message || "Reminder updated.").trim();
+        await sendBotMessage(bot, chatid, reply, options);
+        await userquery.findOneAndUpdate({ userid: chatid }, {
+            $push: { messages: { role: "assistant", content: reply } }
+        }, { upsert: true });
+        return;
+    }
+
+    if (toolCall.function.name === "cancel_reminder") {
+        const rawId = String(args.reminder_id || "").trim();
+        let deletedCount = 0;
+        if (rawId.toLowerCase() === "all") {
+            const res = await Reminder.deleteMany({ chatId: String(chatid), sent: false });
+            deletedCount = res.deletedCount || 0;
+        } else {
+            let deleted = null;
+            if (/^[a-f0-9]{24}$/i.test(rawId)) {
+                deleted = await Reminder.findOneAndDelete({ _id: rawId, chatId: String(chatid), sent: false });
+            }
+            if (!deleted) {
+                const latest = await Reminder.findOne({ chatId: String(chatid), sent: false }).sort({ createdAt: -1 });
+                if (latest) {
+                    await Reminder.deleteOne({ _id: latest._id });
+                    deleted = latest;
+                }
+            }
+            deletedCount = deleted ? 1 : 0;
+        }
+        if (!deletedCount) {
+            const followUp = await withTypingAction(bot, chatid, options, () => chatCompletion({
+                tools,
+                tool_choice: "auto",
+                messages: [...messages, responseMessage, { role: "tool", tool_call_id: toolCall.id, content: JSON.stringify({ error: "No active reminder found to cancel" }) }]
+            }));
+            return handleAIResponse(bot, chatid, options, followUp, messages, depth + 1, language);
+        }
+        const reply = String(args.message || "Reminder cancelled.").trim();
+        await sendBotMessage(bot, chatid, reply, options);
+        await userquery.findOneAndUpdate({ userid: chatid }, {
+            $push: { messages: { role: "assistant", content: reply } }
+        }, { upsert: true });
+        return;
     }
 
     // create_file
