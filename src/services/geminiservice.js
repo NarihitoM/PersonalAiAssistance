@@ -2,9 +2,11 @@ import dns from "dns/promises";
 import net from "net";
 import { PixefiedClient } from "pixefied";
 import { visionModels, geminiChatModel as cfgGeminiChatModel, geminiOpenAI } from "../config/gemini.js";
+import { OPENROUTER_BASE_URL, OPENROUTER_KEY } from "../config/image.js";
 import { fetchUrlWithRetry } from "../utils/utils.js";
 
 const pixefiedClient = new PixefiedClient();
+const OPENROUTER_VISION_MODEL = "google/gemini-2.5-flash-lite";
 
 export const geminiChatModel = cfgGeminiChatModel;
 
@@ -81,6 +83,35 @@ export async function analyzeImage(systemPrompt, imageUrl, captionText = "", kno
     return analyzeImageBuffer(systemPrompt, buffer, captionText, mimeType);
 }
 
+async function analyzeImageWithOpenRouter(systemPrompt, buffer, captionText, mimeType) {
+    if (!OPENROUTER_KEY) throw new Error("OpenRouter key not configured");
+    const dataUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
+    const prompt = captionText ? `${systemPrompt}\n\n${captionText}` : systemPrompt;
+    const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+        method: "POST",
+        headers: {
+            "Authorization": `Bearer ${OPENROUTER_KEY}`,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            model: OPENROUTER_VISION_MODEL,
+            messages: [{
+                role: "user",
+                content: [
+                    { type: "text", text: prompt },
+                    { type: "image_url", image_url: { url: dataUrl } }
+                ]
+            }]
+        }),
+        signal: AbortSignal.timeout(25000)
+    });
+    if (!res.ok) throw new Error(`OpenRouter vision failed: ${res.status}`);
+    const data = await res.json();
+    const text = String(data.choices?.[0]?.message?.content || "").trim();
+    if (!text) throw new Error("OpenRouter vision returned empty content");
+    return text;
+}
+
 export async function analyzeImageBuffer(systemPrompt, buffer, captionText = "", mimeType = "image/jpeg") {
     let lastErr;
     for (const { name, client } of visionModels) {
@@ -97,7 +128,13 @@ export async function analyzeImageBuffer(systemPrompt, buffer, captionText = "",
         }
     }
     try {
-        console.log("All Gemini vision models failed, falling back to pixefied");
+        console.log("All Gemini vision models failed, falling back to OpenRouter vision");
+        return await analyzeImageWithOpenRouter(systemPrompt, buffer, captionText, mimeType);
+    } catch (orErr) {
+        console.log("OpenRouter vision fallback failed:", orErr.message?.slice(0, 200));
+    }
+    try {
+        console.log("Falling back to pixefied");
         const result = await pixefiedClient.analyze(buffer, {
             tasks: ["analytics", "classify", "detect", "ocr"]
         });
