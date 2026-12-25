@@ -1,7 +1,10 @@
 import dns from "dns/promises";
 import net from "net";
+import { PixefiedClient } from "pixefied";
 import { visionModels, geminiChatModel as cfgGeminiChatModel, geminiOpenAI } from "../config/gemini.js";
 import { fetchUrlWithRetry } from "../utils/utils.js";
+
+const pixefiedClient = new PixefiedClient();
 
 export const geminiChatModel = cfgGeminiChatModel;
 
@@ -92,6 +95,16 @@ export async function analyzeImageBuffer(systemPrompt, buffer, captionText = "",
             console.log(`Vision model ${name} failed:`, err.message.slice(0, 200));
             lastErr = err;
         }
+    }
+    try {
+        console.log("All Gemini vision models failed, falling back to pixefied");
+        const result = await pixefiedClient.analyze(buffer);
+        const promptText = typeof result?.toPrompt === "function"
+            ? result.toPrompt({ format: "markdown" })
+            : result?.description;
+        if (promptText && String(promptText).trim()) return String(promptText).trim();
+    } catch (pixErr) {
+        console.log("Pixefied fallback failed:", pixErr.message?.slice(0, 200));
     }
     throw lastErr;
 }
