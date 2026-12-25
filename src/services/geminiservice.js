@@ -98,9 +98,11 @@ export async function analyzeImageBuffer(systemPrompt, buffer, captionText = "",
     }
     try {
         console.log("All Gemini vision models failed, falling back to pixefied");
-        const result = await pixefiedClient.analyze(buffer);
+        const result = await pixefiedClient.analyze(buffer, {
+            tasks: ["analytics", "classify", "detect", "ocr"]
+        });
         const promptText = typeof result?.toPrompt === "function"
-            ? result.toPrompt({ format: "markdown" })
+            ? result.toPrompt({ format: "markdown", includeText: true })
             : result?.description;
         if (promptText && String(promptText).trim()) return String(promptText).trim();
     } catch (pixErr) {
